@@ -1,0 +1,6 @@
+<linker>
+  <!-- PadNav reads GUIClip.topmostRect / visibleRect by reflection (controller highlight inside scroll views). -->
+  <assembly fullname="UnityEngine.IMGUIModule">
+    <type fullname="UnityEngine.GUIClip" preserve="all" />
+  </assembly>
+</linker>
