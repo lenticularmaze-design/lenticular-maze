@@ -1,25 +1,58 @@
 # Lenticular
 
-A maze game where every maze exists in up to nine dimensions at once, each with its own walls. Shift between them to find the way through: alone against the clock, in online races, or in party modes for up to 8 players with bots.
+**Game Off 2026 · theme: SHIFT**
+
+Every maze in Lenticular exists in up to nine dimensions at once, and each dimension has its own walls. Reach a dead end, **shift**, and the wall in front of you may be gone. Your maps show every dimension, so the question is never just "which way?" It is "which dimension, and when?"
+
+Shifting is also a skill. You build speed as you run, and a well-timed shift or turn keeps it. Time one perfectly and you go even faster.
 
 By Deep Threat Studios.
 
-## Run it
+## What's in it
+
+- **Solo:** any size from Small to Huge, 2 to 9 dimensions, nine shapes, five difficulties, with scores, ghosts, replays, seed codes and speedrun training
+- **Daily and Monthly challenges**
+- **Ten party modes**, from zombie tag to Prop Hunt, playable alone with bots
+- **Online** (needs Steam running): private lobbies, races, Party Night and voice chat for up to 8 players
+- **19 themed worlds** plus Classic, each with its own runner and music
+- 14 languages, full controller support
+
+## Play it
+
+Download the Windows build from the itch.io page. Extract the zip and run `Lenticular.exe`. The build isn't code-signed, so Windows may warn you first.
+
+Steam isn't needed for solo play, the Daily or bots.
+
+## Controls
+
+| | Keyboard |
+|---|---|
+| Run | W or Up |
+| Turn | A / D or Left / Right |
+| Turn around | S or Down |
+| Shift to a dimension | 1 to 9 |
+| Full map | M |
+| Zoom | Mouse wheel |
+| First person | Shift |
+| Restart | R |
+| Pause | Esc |
+
+Everything can be rebound under CONTROLS. A controller works throughout.
+
+## Run it from source
 
 1. Install Unity **6000.6.6f1** (Windows).
 2. Open this folder in Unity Hub and let it import.
 3. Open `Assets/Scenes/ParallelRooms.unity` and press Play. (`Assets/Scenes/Boot.unity` is the splash screen a build starts on.)
 
-Online play needs Steam running; without it, everything else works. The project uses Valve's test App ID (480).
+The project uses Valve's test App ID (480).
 
-## Controls
+## How it was made
 
-Arrow keys or WASD to move and turn, the number keys to shift to a dimension, M for the map, the mouse wheel to zoom, Esc to pause. Everything can be rebound under CONTROLS, and a controller works throughout.
+Lenticular is my own idea, built by one person in spare hours around supporting a family. I used an AI assistant (Anthropic's Claude) to write the code and make the art, music, sound, text and translations under my direction, and to bounce ideas off, tailoring anything it suggested until it fit my game exactly. I used no other AI tools, and no AI runs while you play.
 
-## About this copy
+In this copy the run checks are a simple stand-in and the save keys are its own, so its saves are separate from any later release.
 
-- The run checks are a simple stand-in and the save keys differ from the released game's, so saves don't carry over.
-- The game was made with the help of an AI assistant (Anthropic's Claude), under the developer's direction. No AI runs while you play.
-- Third-party licences: `Assets/StreamingAssets/Licences.txt` (Nunito typeface, Steamworks.NET, FXAA).
+Third-party licences: `Assets/StreamingAssets/Licences.txt` (Nunito typeface, Steamworks.NET, FXAA).
 
-Copyright (c) 2026 Deep Threat Studios. All rights reserved. The source is here to be read and judged; no licence to reuse or redistribute it is given.
+Copyright (c) 2026 Deep Threat Studios. All rights reserved.

@@ -180,21 +180,11 @@ namespace Lenticular
         }
         static int s_deck = -1;
 
-        /// <summary>The game's Steam store page (for feedback and reviews).</summary>
-        public static string StoreUrl => $"https://store.steampowered.com/app/{AppId}/";
+        /// <summary>Where feedback goes (this copy has no Steam page: its GitHub issues).</summary>
+        public const string StoreUrl = "https://github.com/lenticularmaze-design/lenticular-maze/issues";
 
-        /// <summary>Open the game's store page: in the Steam overlay when it's available, otherwise in the web browser.</summary>
-        public static void OpenStorePage()
-        {
-#if !DISABLESTEAMWORKS
-            if (Ready && SteamUtils.IsOverlayEnabled())
-            {
-                SteamFriends.ActivateGameOverlayToStore(new AppId_t(AppId), EOverlayToStoreFlag.k_EOverlayToStoreFlag_None);
-                return;
-            }
-#endif
-            Application.OpenURL(StoreUrl);
-        }
+        /// <summary>Open the feedback page in the web browser.</summary>
+        public static void OpenStorePage() => Application.OpenURL(StoreUrl);
 
         static void Fail(string why)
         {
