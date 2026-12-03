@@ -95,6 +95,12 @@ namespace Lenticular
             title.TutorialEnded();
         }
 
+        /// <summary>
+        /// Skip the tutorial (the web edition's button, bottom left, 2026-12-03): to the home screen, and it counts as done,
+        /// so it doesn't start again next time. (TUTORIAL in the menu still plays it whenever you like.)
+        /// </summary>
+        public void Skip() => End(finished: true);
+
         // ---------------- The route ----------------
 
         /// <summary>
@@ -399,6 +405,7 @@ namespace Lenticular
             if (!_running || TitleScreen.Blocking) return;
             InitStyles();
             GUI.depth = -40; // over the HUD and the full map
+            if (WebEdition.On) DrawSkipButton();
 
             var hud = world.hud;
             var miniMap = hud.MiniMapArea;
@@ -545,6 +552,17 @@ namespace Lenticular
             }
             // Clicks on the bubble don't reach anything behind it.
             if (Event.current.type == EventType.MouseDown && box.Contains(Event.current.mousePosition)) Event.current.Use();
+        }
+
+        /// <summary>The web edition's Skip Tutorial button, always there at the bottom left. (Mouse only: a controller's A stays on
+        /// the tutorial's own buttons, so it can never skip by accident.)</summary>
+        void DrawSkipButton()
+        {
+            string skip = Loc.T("SKIP TUTORIAL");
+            float w = TextFit.Wide(220f, skip, _buttonStyle, 40f);
+            var r = new Rect(16f, UiScale.H - 16f - 56f, w, 56f);
+            UiLook.Back(r, _buttonStyle);
+            if (GUI.Button(r, skip, _buttonStyle)) Skip();
         }
 
         static void Fill(Rect r, Color c)

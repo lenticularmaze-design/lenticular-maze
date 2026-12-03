@@ -37,6 +37,15 @@ namespace Lenticular
         RenderTexture _composite;
         Material _material;
 
+        // The loading bar on the paper strip under the picture (the web edition, 2026-12-03): how far it is to the home screen.
+        // The splash goes once it has shown for its time AND the game is ready, so the bar follows whichever is further
+        // behind, never goes back, and reaches the end as the sweep begins.
+        float _ready;          // the game's readiness, 0..1 (loaded, home screen open, music made, frames smooth)
+        float _bar;            // shown, 0..1
+        float _barTarget;
+        float _startedAt;
+        Texture2D _barTrack, _barFill;
+
         static readonly int ProgressId = Shader.PropertyToID("_Progress");
         static readonly int StripesId = Shader.PropertyToID("_Stripes");
         static readonly int SweepId = Shader.PropertyToID("_Sweep");
@@ -59,8 +68,10 @@ namespace Lenticular
             load.allowSceneActivation = false;
 
             float t0 = Time.realtimeSinceStartup;
+            _startedAt = t0;
             while (_alpha < 1f)
             {
+                _ready = 0.45f * Mathf.Clamp01(load.progress / 0.9f);
                 _alpha = Mathf.Clamp01((Time.realtimeSinceStartup - t0) / Mathf.Max(0.01f, fadeIn));
                 yield return null;
             }
@@ -68,6 +79,7 @@ namespace Lenticular
             float heldFrom = Time.realtimeSinceStartup;
             load.allowSceneActivation = true;
             while (!load.isDone) yield return null;
+            _ready = 0.55f;
 
             MusicDirector music = null;
             int smooth = 0;
@@ -77,10 +89,16 @@ namespace Lenticular
                 if (music == null) music = FindAnyObjectByType<MusicDirector>();
                 bool musicReady = music == null || music.CurrentLoopReady;
                 bool ready = TitleScreen.IsOpen && musicReady && smooth >= 20;
+                _ready = 0.55f + (TitleScreen.IsOpen ? 0.15f : 0f) + (musicReady ? 0.2f : 0f) + 0.1f * Mathf.Min(smooth, 20) / 20f;
                 if (held >= minHold && (ready || held >= maxWait)) break;
                 smooth = Time.unscaledDeltaTime < 0.04f ? smooth + 1 : 0;
                 yield return null;
             }
+
+            // (The bar fills the rest of the way before the sweep.)
+            _ready = 1f; _barTarget = 1f;
+            float fillFrom = Time.realtimeSinceStartup;
+            while (WebEdition.On && _bar < 0.999f && Time.realtimeSinceStartup - fillFrom < 0.5f) yield return null;
 
             Debug.Log($"[Lenticular] Splash held {Time.realtimeSinceStartup - heldFrom:0.0} s after fading in (game ready: {TitleScreen.IsOpen && smooth >= 20}).");
 
@@ -106,6 +124,26 @@ namespace Lenticular
             Destroy(gameObject);
         }
 
+        void Update()
+        {
+            if (!WebEdition.On) return;
+            // Whichever is further behind: the game getting ready, or the splash's own time (fade in plus the least it shows).
+            float time = _startedAt > 0f ? (Time.realtimeSinceStartup - _startedAt) / Mathf.Max(0.01f, fadeIn + minHold) : 0f;
+            _barTarget = Mathf.Max(_barTarget, Mathf.Min(_ready, Mathf.Clamp01(time)));
+            _bar = Mathf.MoveTowards(_bar, _barTarget, Time.unscaledDeltaTime * 1.5f);
+        }
+
+        /// <summary>The bar's place: centred on the cream paper strip along the picture's bottom edge.</summary>
+        static Rect BarRect(Rect pic) =>
+            new Rect(pic.x + pic.width * 0.3f, pic.y + pic.height * 0.9805f - Mathf.Max(3f, pic.height * 0.0055f), pic.width * 0.4f, Mathf.Max(6f, pic.height * 0.011f));
+
+        void BarTextures()
+        {
+            if (_barTrack != null) return;
+            _barTrack = new Texture2D(1, 1) { name = "SplashBarTrack" }; _barTrack.SetPixel(0, 0, new Color(0.17f, 0.12f, 0.2f, 0.22f)); _barTrack.Apply();
+            _barFill = new Texture2D(1, 1) { name = "SplashBarFill" }; _barFill.SetPixel(0, 0, new Color(0.78f, 0.11f, 0.15f, 1f)); _barFill.Apply();   // (the logo's red)
+        }
+
         void BuildComposite()
         {
             int w = Mathf.Max(1, Screen.width), h = Mathf.Max(1, Screen.height);
@@ -116,6 +154,14 @@ namespace Lenticular
             GL.PushMatrix();
             GL.LoadPixelMatrix(0f, w, h, 0f);
             Graphics.DrawTexture(FitRect(w, h), splash);
+            if (WebEdition.On)
+            {
+                // (The full bar goes into the picture that sweeps away, so it turns with it.)
+                BarTextures();
+                var bar = BarRect(FitRect(w, h));
+                Graphics.DrawTexture(bar, _barTrack);
+                Graphics.DrawTexture(bar, _barFill);
+            }
             GL.PopMatrix();
             RenderTexture.active = prev;
         }
@@ -156,6 +202,15 @@ namespace Lenticular
                 {
                     GUI.color = new Color(1f, 1f, 1f, _alpha);
                     GUI.DrawTexture(FitRect(Screen.width, Screen.height), splash);
+                    if (WebEdition.On)
+                    {
+                        BarTextures();
+                        var bar = BarRect(FitRect(Screen.width, Screen.height));
+                        float round = bar.height / 2f;
+                        GUI.DrawTexture(bar, _barTrack, ScaleMode.StretchToFill, true, 0f, new Color(1f, 1f, 1f, _alpha), 0f, round);
+                        if (_bar > 0.001f)
+                            GUI.DrawTexture(new Rect(bar.x, bar.y, Mathf.Max(bar.height, bar.width * _bar), bar.height), _barFill, ScaleMode.StretchToFill, true, 0f, new Color(1f, 1f, 1f, _alpha), 0f, round);
+                    }
                 }
                 GUI.color = old;
             }
@@ -167,6 +222,8 @@ namespace Lenticular
             Showing = false;
             if (_composite != null) { _composite.Release(); Destroy(_composite); }
             if (_material != null) Destroy(_material);
+            if (_barTrack != null) Destroy(_barTrack);
+            if (_barFill != null) Destroy(_barFill);
         }
     }
 }
