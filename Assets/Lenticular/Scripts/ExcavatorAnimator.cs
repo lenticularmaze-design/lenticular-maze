@@ -54,7 +54,7 @@ namespace Lenticular
             if (dt <= 0f || undercarriage == null) return;
             bool preview = _mover == null && _remote == null;
             bool moving = _mover != null ? _mover.IsMoving : _remote != null && _remote.IsMoving;
-            float speed = _mover != null ? _mover.moveSpeed : _remote != null ? _remote.moveSpeed : 3f;
+            float speed = RollingParts.Speed(_mover, _remote, 3f);   // (the real speed, momentum included)
             float rootYaw = transform.eulerAngles.y;
 
             // Preview: drive a little, then swing the house round and let the tracks follow.
@@ -84,9 +84,12 @@ namespace Lenticular
             float v = speed * _amp;
             float spin = trackRate * Mathf.Deg2Rad * trackWidth * 0.5f;
             float vl = v + spin, vr = v - spin;
-            _treadL += vl * dt; _treadR += vr * dt;
-            _wheelL += vl / wheelRadius * Mathf.Rad2Deg * dt;
-            _wheelR += vr / wheelRadius * Mathf.Rad2Deg * dt;
+            // (What's drawn never slides more than a third of a bar, or turns a road wheel more than a third of a sixth, in
+            // a frame: past that the eye can't follow it and it strobes. RollingParts.)
+            float bar = runLength / Mathf.Max(1f, treadTiling);
+            _treadL += RollingParts.Step(vl * dt, bar); _treadR += RollingParts.Step(vr * dt, bar);
+            _wheelL += RollingParts.Step(vl / wheelRadius * Mathf.Rad2Deg * dt, 60f);
+            _wheelR += RollingParts.Step(vr / wheelRadius * Mathf.Rad2Deg * dt, 60f);
             float perMetre = treadTiling / runLength;
             if (topL != null) topL.SetTextureOffset("_BaseMap", new Vector2(_treadL * perMetre, 0f));
             if (topR != null) topR.SetTextureOffset("_BaseMap", new Vector2(_treadR * perMetre, 0f));

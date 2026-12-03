@@ -27,6 +27,13 @@ namespace Lenticular
     ///
     /// (2026-11-26: the new Footballer added before anyone saw a hitch: her on The Pitch, the Gladiator there, and her on
     /// the Colosseum.)
+    ///
+    /// (2026-12-02: the owner saw a stutter on nearly every runner's own map that grew worse the faster they ran, which
+    /// the editor never showed: there the runner moves perfectly evenly at every speed. Now it runs at speed instead:
+    /// every runner on its own map at each zoom, put at the start of long straight corridors so the momentum climbs to
+    /// the top, and every frame's time step is compared with when frames reached the screen (a time step that doesn't
+    /// match the screen's moves the picture unevenly, by speed x the error) and with the refresh; dropped frames, the
+    /// CPU's and GPU's times and GCs as before. Each run's summary says which it is. The older runs: -hitchold as well.)
     /// </summary>
     public class HitchTest : MonoBehaviour
     {
@@ -78,8 +85,27 @@ namespace Lenticular
             // and her on the Colosseum)
             // (2026-11-29: the Ghost on the Haunted House at the mid zoom, shifting too, and the Vampire on the Vampiric castle:
             // hidden dimensions' bats and ghosts were all flying, 11 ms a frame. Every run is at the mid zoom and shifts.)
-            var runs = new[] { (4, 4, 30f), (8, 8, 25f), (14, 14, 25f), (14, 11, 20f), (14, 1, 20f), (11, 14, 20f), (11, 11, 15f), (own, 14, 20f), (14, 14, 20f),
-                               (16, 16, 25f), (16, 14, 15f), (14, 16, 15f) };
+            // The speed sweep (2026-12-02): every runner on its own map, at the mid, close and whole-maze zooms.
+            for (int runner = 1; runner < RunnerLibrary.Names.Length; runner++)
+            {
+                w.ShowMazeSkinForTest(runner);
+                w.SetRunnerOverride(runner);
+                var blockedS = mover.cellBlocked;
+                var endS = w.goal.endCell;
+                mover.cellBlocked = c => c == endS || (blockedS != null && blockedS(c));
+                foreach (int zoom in new[] { 1, 0, 2 })
+                {
+                    var viewS = FindAnyObjectByType<ThirdPersonCamera>();
+                    if (viewS != null) viewS.SetZoomForTest(zoom);
+                    yield return new WaitForSeconds(1.2f);
+                    yield return RecordFast(w, runner, zoom, 6f);
+                }
+                mover.cellBlocked = blockedS;
+            }
+            var runs = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-hitchold") >= 0
+                ? new[] { (4, 4, 30f), (8, 8, 25f), (14, 14, 25f), (14, 11, 20f), (14, 1, 20f), (11, 14, 20f), (11, 11, 15f), (own, 14, 20f), (14, 14, 20f),
+                          (16, 16, 25f), (16, 14, 15f), (14, 16, 15f) }
+                : new (int, int, float)[0];   // (the older runs: only with -hitchold as well)
             foreach (var (skin, runner, secs) in runs)
             {
                 w.ShowMazeSkinForTest(skin);
@@ -100,6 +126,89 @@ namespace Lenticular
             Out("done");
             yield return new WaitForSeconds(0.5f);
             Application.Quit();
+        }
+
+        /// <summary>
+        /// Run fast for <paramref name="secs"/>: the runner is put at the start of the maze's long straight corridors in
+        /// turn (its momentum kept, so it keeps building) and holds forward. Every frame: the wall-clock interval, the
+        /// game's time step, the interval between presents (FrameTimingManager, when the build has frame timing stats),
+        /// the CPU's and GPU's times, the runner's speed and GCs.
+        /// </summary>
+        IEnumerator RecordFast(MazeWorld w, int runner, int zoom, float secs)
+        {
+            var mover = w.mover;
+            var maze = w.universes.CurrentUniverse.maze;
+            var corridors = new List<(int len, Vector2Int c, Cardinal d)>();
+            for (int y = 0; y < maze.size; y++)
+            for (int x = 0; x < maze.size; x++)
+            for (int di = 0; di < 4; di++)
+            {
+                var d = (Cardinal)di; var c = new Vector2Int(x, y); int run = 0;
+                while (maze.InBounds(c) && !maze.HasWall(c, d) && maze.InBounds(c + d.Step())) { run++; c += d.Step(); }
+                if (run >= 4) corridors.Add((run, new Vector2Int(x, y), d));
+            }
+            corridors.Sort((a, b) => b.len.CompareTo(a.len));
+            if (corridors.Count == 0) { Out("runner " + runner + " zoom " + zoom + ": no straight corridors"); yield break; }
+            double refresh = Screen.currentResolution.refreshRateRatio.value;
+            float frameMs = refresh > 1 ? (float)(1000.0 / refresh) : 16.667f;
+            var wall = new List<float>(); var stepErr = new List<float>(); var presErr = new List<float>();
+            var gpu = new List<float>(); var main = new List<float>(); var mom = new List<float>();
+            var ft = new FrameTiming[2];
+            int dropped = 0, gc0 = System.GC.CollectionCount(0), ci = 0;
+            ulong lastPresent = 0;
+            double t0 = Time.realtimeSinceStartupAsDouble, last = t0;
+            var lines = new System.Text.StringBuilder();
+            while (Time.realtimeSinceStartupAsDouble - t0 < secs)
+            {
+                if (!mover.IsMoving)
+                {
+                    var (len, c, d) = corridors[ci++ % Mathf.Min(corridors.Count, 8)];
+                    mover.ResetTo(c, d);
+                }
+                CardinalMover.TestHeldKeys = new[] { true, false, false, false };
+                FrameTimingManager.CaptureFrameTimings();
+                yield return null;
+                double now = Time.realtimeSinceStartupAsDouble;
+                float ms = (float)((now - last) * 1000.0), step = Time.unscaledDeltaTime * 1000f;
+                last = now;
+                if (!mover.IsMoving) continue;
+                wall.Add(ms);
+                stepErr.Add(Mathf.Abs(step - frameMs));
+                mom.Add(mover.ShownMomentum);
+                if (ms > frameMs * 1.5f)
+                {
+                    dropped++;
+                    if (dropped <= 6) lines.AppendLine("  " + (now - t0).ToString("0.00") + "s a " + ms.ToString("0.0") + " ms frame (step " + step.ToString("0.0") + ")");
+                }
+                if (FrameTimingManager.GetLatestTimings(1, ft) > 0)
+                {
+                    if (ft[0].gpuFrameTime > 0) gpu.Add((float)ft[0].gpuFrameTime);
+                    if (ft[0].cpuMainThreadFrameTime > 0) main.Add((float)ft[0].cpuMainThreadFrameTime);
+                    ulong p = ft[0].cpuTimePresentCalled;
+                    if (p > 0 && lastPresent > 0 && p > lastPresent)
+                    {
+                        float presentMs = (float)((p - lastPresent) * 1000.0 / FrameTimingManager.GetCpuTimerFrequency());
+                        presErr.Add(Mathf.Abs(step - presentMs));
+                    }
+                    if (p > 0) lastPresent = p;
+                }
+            }
+            CardinalMover.TestHeldKeys = new bool[4];
+            string Stat(List<float> v)
+            {
+                if (v.Count == 0) return "none";
+                v.Sort();
+                return "median " + v[v.Count / 2].ToString("0.00") + ", p95 " + v[(int)(v.Count * 0.95f)].ToString("0.00") + ", max " + v[v.Count - 1].ToString("0.00");
+            }
+            float avgMom = 0f; foreach (var m in mom) avgMom += m; avgMom /= Mathf.Max(1, mom.Count);
+            // The judder a moving runner shows: its speed times how far the time step strays from the screen's frame.
+            stepErr.Sort();
+            float p95Err = stepErr.Count > 0 ? stepErr[(int)(stepErr.Count * 0.95f)] : 0f;
+            float speed = mover.moveSpeed * avgMom;
+            Out("runner " + runner + " zoom " + zoom + ": " + wall.Count + " moving frames at momentum " + avgMom.ToString("0.00") + " (" + speed.ToString("0.0") + " m/s) | frame " + Stat(wall)
+                + " ms | dropped (over 1.5 frames) " + dropped + " | time step off the " + frameMs.ToString("0.00") + " ms frame by " + Stat(stepErr) + " ms (judder about " + (speed * p95Err).ToString("0.0") + " mm at p95)"
+                + " | time step vs present interval off by " + Stat(presErr) + " ms | GPU " + Stat(gpu) + " | CPU main " + Stat(main) + " | GCs " + (System.GC.CollectionCount(0) - gc0));
+            if (lines.Length > 0) Out(lines.ToString().TrimEnd());
         }
 
         IEnumerator Record(MazeWorld w, int skin, int runner, float secs)

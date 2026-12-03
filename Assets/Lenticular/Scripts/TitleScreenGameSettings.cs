@@ -242,6 +242,11 @@ namespace Lenticular
             if (music != GameSettings.MusicVolume) GameSettings.MusicVolume = music;
             y += GsRowH;
 
+            int runner = Slider(new Rect(x, y, w, GsRowH), Loc.T("Runner sounds"), GameSettings.RunnerVolume, 0, 100, 1, "%",
+                Loc.T("Your runner's own sounds: footsteps, wings, engines and the like."));
+            if (runner != GameSettings.RunnerVolume) GameSettings.RunnerVolume = runner;
+            y += GsRowH;
+
             int dyn = Cycler(new Rect(x, y, w, GsRowH), Loc.T("Dynamic music"), new[] { Loc.T("Off"), Loc.T("On") }, GameSettings.DynamicMusic ? 1 : 0,
                 Loc.T("An extra layer joins the music once your clock starts, urging you on."));
             if ((dyn == 1) != GameSettings.DynamicMusic) { GameSettings.DynamicMusic = dyn == 1; GameSettings.Save(); }

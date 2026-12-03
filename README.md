@@ -8,6 +8,12 @@ Shifting is also a skill. You build speed as you run, and a well-timed shift or 
 
 By Deep Threat Studios.
 
+## This branch: the web version
+
+The `web` branch is the browser version on itch.io: just the solo maze game. Pick the maze size, difficulty, dimensions, shape and mode (all eight maze modes), load a seed, and choose your maze skin, runner and palette. Your recent seeds are kept until the page is refreshed. It's in English, and nothing is saved about a run: no records, replays, challenges, online play or Steam. The game fills its frame on the page; use itch.io's fullscreen button for a bigger view.
+
+The `main` branch is the full game as it was for Game Off.
+
 ## What's in it
 
 - **Solo:** any size from Small to Huge, 2 to 9 dimensions, nine shapes, five difficulties, with scores, ghosts, replays, seed codes and speedrun training
@@ -44,6 +50,8 @@ Everything can be rebound under CONTROLS. A controller works throughout.
 1. Install Unity **6000.6.6f1** (Windows).
 2. Open this folder in Unity Hub and let it import.
 3. Open `Assets/Scenes/ParallelRooms.unity` and press Play. (`Assets/Scenes/Boot.unity` is the splash screen a build starts on.)
+
+On this branch, build for the **Web** platform (File > Build Profiles); the page around the game is `Assets/WebGLTemplates/Lenticular`.
 
 The project uses Valve's test App ID (480).
 

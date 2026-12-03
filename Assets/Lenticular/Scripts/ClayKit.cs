@@ -219,7 +219,7 @@ namespace Lenticular
             var list = s_shapesToBuild.ToArray();
             s_shapesToBuild.Clear();
             float p = ShapePeriod;
-            System.Threading.Tasks.Parallel.For(0, list.Length, i => list[i].data = BoxData(list[i].size, list[i].centre, list[i].style, p));
+            Background.For(list.Length, i => list[i].data = BoxData(list[i].size, list[i].centre, list[i].style, p));
             foreach (var shape in list)
             {
                 Apply(shape.mesh, shape.data);
@@ -255,7 +255,7 @@ namespace Lenticular
             s_pending = null;
             s_pendingMeshes.Clear();
             if (jobs == null || jobs.Count == 0) return;
-            System.Threading.Tasks.Parallel.For(0, jobs.Count, i => jobs[i].data = BoxData(jobs[i].size, jobs[i].centre, jobs[i].style));
+            Background.For(jobs.Count, i => jobs[i].data = BoxData(jobs[i].size, jobs[i].centre, jobs[i].style));
             foreach (var j in jobs) Apply(j.mesh, j.data);
         }
 

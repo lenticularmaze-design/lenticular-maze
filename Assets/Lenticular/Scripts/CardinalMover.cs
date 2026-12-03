@@ -96,10 +96,52 @@ namespace Lenticular
         /// <summary>When (recording clock) the latest step began (the moment it started, inside its frame).</summary>
         public double LastStepStart { get; private set; }
 
+        // Real time against the recording clock, frame by frame: the last few frames' (real time, clock) pairs, and this
+        // frame's own (_liveReal, _liveClock) until _moveT is brought up to date. (2026-12-03: a player on the public build
+        // had runs marked unverified after pausing and alt-tabbing. A frame is never allowed more than a third of a second
+        // of game time (Unity's limit), so after a freeze of a second or two, say from alt-tabbing, the runner's clock had
+        // moved a third of a second while a press was placed by the real time gone by: a second or more ahead of the steps
+        // around it. Judged and recorded there, its speed came out different when the run was replayed, and the run was
+        // unverified. Now a moment inside a frame takes the same share of that frame's game time as of its real time.)
+        const int Anchors = 8;
+        readonly double[] _anchorReal = new double[Anchors], _anchorClock = new double[Anchors];
+        int _anchorCount;
+        double _liveReal = -1, _liveClock;
+
+        void AddAnchor(double real, double clock)
+        {
+            if (_anchorCount == Anchors)
+            {
+                System.Array.Copy(_anchorReal, 1, _anchorReal, 0, Anchors - 1);
+                System.Array.Copy(_anchorClock, 1, _anchorClock, 0, Anchors - 1);
+                _anchorCount--;
+            }
+            _anchorReal[_anchorCount] = real; _anchorClock[_anchorCount] = clock; _anchorCount++;
+        }
+
         /// <summary>SPEEDRUN PROTOTYPE: a press's real time on the recording clock (below 0: now).</summary>
-        double ClockAt(double realTime) =>
-            realTime < 0 ? _tAtClock + (Time.realtimeSinceStartupAsDouble - _tAt) * Time.timeScale
-                         : _tAtClock + (realTime - _tAt) * Time.timeScale;
+        double ClockAt(double realTime)
+        {
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (realTime < 0) realTime = now;
+            int n = _anchorCount;
+            if (n == 0) return _tAtClock + (realTime - _tAt) * Time.timeScale;
+            // The points to read between: the anchors, then this frame's own if it's newer.
+            double lastR = _anchorReal[n - 1], lastC = _anchorClock[n - 1];
+            if (_liveReal > lastR)
+            {
+                if (realTime >= _liveReal) return _liveClock + (realTime - _liveReal) * Time.timeScale;
+                if (realTime >= lastR) return lastC + (_liveClock - lastC) * (realTime - lastR) / (_liveReal - lastR);
+            }
+            else if (realTime >= lastR) return lastC + (realTime - lastR) * Time.timeScale;
+            for (int i = n - 1; i > 0; i--)
+                if (realTime >= _anchorReal[i - 1])
+                {
+                    double span = _anchorReal[i] - _anchorReal[i - 1];
+                    return span <= 0 ? _anchorClock[i] : _anchorClock[i - 1] + (_anchorClock[i] - _anchorClock[i - 1]) * (realTime - _anchorReal[i - 1]) / span;
+                }
+            return _anchorClock[0] - System.Math.Min(0.1, _anchorReal[0] - realTime) * Time.timeScale;   // (older than all of them: hardly ever)
+        }
 
         /// <summary>
         /// SPEEDRUN PROTOTYPE: <see cref="TileOffset"/> at an exact moment (a press's own timestamp,
@@ -117,8 +159,7 @@ namespace Lenticular
                 return Mathf.Clamp01(Mathf.Abs(past) * 2f);
             }
             if (!_moving || _moveDuration <= 0f) return 0f;
-            if (realTime < 0) realTime = Time.realtimeSinceStartupAsDouble;
-            float t = _moveT + (float)((realTime - _tAt) * Time.timeScale / _moveDuration);
+            float t = _moveT + (float)((ClockAt(realTime) - _tAtClock) / _moveDuration);   // (on the runner's own clock, like the recording)
             float centre = Mathf.Round(t);
             early = t < centre;
             return Mathf.Clamp01(Mathf.Abs(t - centre) * 2f);
@@ -133,6 +174,11 @@ namespace Lenticular
         /// <summary>The cell the step under way started from (= Cell when standing).</summary>
         public Vector2Int FromCell => _moving ? _fromCell : Cell;
         Vector2Int _fromCell;
+        bool _stepChained;
+        /// <summary>How many steps have been taken back (TryTakeBackForTurn), and to which tile the last went (for the run guard).</summary>
+        public int TakeBacks { get; private set; }
+        public Vector2Int TakenBackTo { get; private set; }      // the step under way carried straight on from the one before
+        float _arrivedDur;      // how long the step that reached the last centre took (its late window is half of it)
 
         /// <summary>How far through the step under way (0 at the cell left, 1 at <see cref="Cell"/>'s centre; 1 when standing).</summary>
         public float StepProgress => _moving ? Mathf.Clamp01(_moveT) : 1f;
@@ -172,10 +218,90 @@ namespace Lenticular
         public void LoseMomentum()
         {
             EndHold();
-            float mult = Speedrun.LoseMomentum();
-            SpeedMult = mult;
-            if (_moving) _moveDuration = universes.CurrentUniverse.maze.cellSize / Pace(mult);
+            ChangeStepSpeed(Speedrun.LoseMomentum());
         }
+
+        // The drawn position's correction after a speed change partway through a step (see ChangeStepSpeed).
+        Vector3 _drawFix;
+        float _drawFixFromT = 1f;
+
+        /// <summary>
+        /// Change the speed partway through a step (a timed turn or shift, a catch). The step's timing changes exactly as the
+        /// rules say (when it reaches the next centre is what runs, records and replays go by). But the position is drawn
+        /// on a curve that depends on the speed, so on its own it would jump that frame: ahead when the press earned speed,
+        /// back when it cost some. The owner saw it as a hitch on nearly every runner, the camera jumping with the runner
+        /// (2026-12-02). So the gap between where the runner was drawn and where the new curve puts it is kept, and faded
+        /// out over the rest of the step: the runner never jumps, and still arrives at the centre on time.
+        /// </summary>
+        void ChangeStepSpeed(float mult)
+        {
+            Vector3 before = transform.position;
+            SpeedMult = mult;
+            if (!_moving) return;
+            _moveDuration = universes.CurrentUniverse.maze.cellSize / Pace(mult);
+            Vector3 after = Vector3.Lerp(_moveFrom, _moveTo, Speedrun.StepEase(_moveT, _stepFromMult, SpeedMult));
+            if (_moveT < 0.999f) { _drawFix = before - after; _drawFixFromT = _moveT; }
+        }
+
+        // ---- Rounded corners (2026-12-02) ----
+        // The runner's path turns sharply at a tile centre: in one frame its velocity swung 90 degrees (at 8 m/s, a jolt of
+        // over 11 m/s), and as the camera follows it, the whole maze jerked sideways at every corner, the faster the worse
+        // (the owner: the whole maze stutters at speed, worst with capes, the fairy and the race car, whose cloth and drift
+        // swing with it). So when a step sets off in a new direction, what's drawn carries on from the velocity it had and
+        // curves onto the new line over the first CornerShare of the step (a cubic: the velocity is continuous at both ends,
+        // so it ends exactly on the line). Only the drawn place: the step, its timing and the tile are unchanged, and running
+        // straight it's nothing (where you see the runner is where its timing is judged).
+        const float CornerShare = 0.5f, TakeBackCornerShare = 0.8f;   // (a taken-back step has further to curve: it was already heading on past the centre)
+        float _cornerShare = CornerShare;
+        bool _cornerFromTakeBack;
+        Vector3 _lastDrawn, _drawnVel;
+        bool _drawnSeen;
+        Vector3 _cornerV;   // the drawn velocity at the corner, less the new step's own
+        float _cornerT;     // the seconds it's eased out over (0: no corner)
+
+        void LateUpdate()
+        {
+            // How the drawn runner moved this frame (the corner after it starts from that).
+            float dt = Time.deltaTime;
+            var pos = transform.position;
+            if (_drawnSeen && dt > 1e-5f)
+            {
+                _drawnVel = (pos - _lastDrawn) / dt;
+                float most = Pace(Speedrun.TopSpeed) * 1.3f;
+                if (_drawnVel.sqrMagnitude > most * most) _drawnVel = _drawnVel.normalized * most;   // (a jump somewhere else isn't a velocity)
+            }
+            _lastDrawn = pos; _drawnSeen = true;
+        }
+
+        /// <summary>The step just set off: if it goes a new way from where the runner was heading, round the corner.</summary>
+        void BeginCorner()
+        {
+            _cornerT = 0f;
+            bool takeBack = _cornerFromTakeBack; _cornerFromTakeBack = false;
+            if (!_drawnSeen || _moveDuration <= 0f) return;
+            float from = _stepFromMult, to = SpeedMult;
+            float startRate = from <= 0f || to <= 0f || Mathf.Abs(to - from) < 1e-4f ? 1f : from / ((from + to) * 0.5f);   // (StepEase's slope at its start)
+            Vector3 vNew = (_moveTo - _moveFrom) / _moveDuration * startRate;
+            Vector3 vIn = _drawnVel;
+            if (vIn.sqrMagnitude < 0.25f || vNew.sqrMagnitude < 1e-4f || Vector3.Angle(vIn, vNew) < 8f) return;
+            _cornerV = vIn - vNew;
+            _cornerShare = takeBack ? TakeBackCornerShare : CornerShare;
+            _cornerT = _cornerShare * _moveDuration;
+        }
+
+        /// <summary>The drawn place's offset from the step's line, rounding the corner (zero once the step is CornerShare along).</summary>
+        Vector3 CornerFix
+        {
+            get
+            {
+                if (_cornerT <= 0f || _moveT >= _cornerShare) return Vector3.zero;
+                float s = _moveT / _cornerShare;
+                return _cornerV * (_cornerT * s * (1f - s) * (1f - s));   // (Hermite: starts at the old velocity, ends on the line, smoothly)
+            }
+        }
+
+        /// <summary>What's left of the drawn position's correction at this point in the step (zero by its end).</summary>
+        Vector3 DrawFix => _drawFixFromT < 1f ? _drawFix * Mathf.Clamp01((1f - _moveT) / (1f - _drawFixFromT)) : Vector3.zero;
         /// <summary>The direction you walk. Changes the instant a turn starts.</summary>
         public Cardinal Facing { get; private set; }
         public float Yaw => _yaw;
@@ -197,6 +323,7 @@ namespace Lenticular
         {
             float dt = Time.deltaTime;
             _clock += dt; // SPEEDRUN PROTOTYPE (the run recording's clock: game time)
+            _liveReal = Time.realtimeSinceStartupAsDouble; _liveClock = _clock;   // (this frame on both clocks, for presses read now: see ClockAt)
             if (_held && _clock - _heldFrom >= Speedrun.LateWindow * _heldDur) EndHold(); // SPEEDRUN PROTOTYPE (too late: the stop has cost it all)
             ReadInput();
 
@@ -209,7 +336,8 @@ namespace Lenticular
             float spare = _moving ? AdvanceMove(dt) : 0f;
             _tAt = Time.realtimeSinceStartupAsDouble; // SPEEDRUN PROTOTYPE (see TileOffsetAt)
             _tAtClock = _clock;
-            if (wasMoving && !_moving) LastArrival = _clock - spare; // (when that step reached its centre)
+            AddAnchor(_tAt, _tAtClock);
+            if (wasMoving && !_moving) { LastArrival = _clock - spare; _arrivedDur = _moveDuration; } // (when that step reached its centre, and how long it took)
             _stepStartClock = _clock - spare;                          // (a step chained on now began then)
             if (_moving) return;
             bool arrived = wasMoving; // (a step ended this frame: the next one, if any, chains on without a stop)
@@ -248,7 +376,7 @@ namespace Lenticular
         }
 
         // Only the forward key walks; turn keys never start movement (except in auto-run).
-        bool ForwardHeld => _wasHeld[0];
+        bool ForwardHeld => ThirdPersonCamera.SteersByScreen ? _screenKey >= 0 || PadInput.WalkHoldOnly : _wasHeld[0];
 
         /// <summary>
         /// Keep walking forward with no key held (Trails: you always run and just steer). Set each
@@ -277,13 +405,16 @@ namespace Lenticular
 
         void ReadInput()
         {
-            if (!inputEnabled || MazeHud.FullMapBlocksMovement) // (a step already under way still finishes)
+            if (!inputEnabled) // (a step already under way still finishes; the full map doesn't stop you since 2026-12-02)
             {
                 for (int k = 0; k < 4; k++) _wasHeld[k] = false;
                 _pendingTurn = null;
                 _pendingStep = false;
                 return;
             }
+
+            if (ThirdPersonCamera.SteersByScreen) { ReadScreenSteering(); return; }
+            _screenKey = -1;
 
             for (int k = 0; k < 4; k++)
             {
@@ -296,10 +427,82 @@ namespace Lenticular
             }
         }
 
+        // ---- Zoomed right out: steering by the screen (the owner's design, 2026-12-02) ----
+        // The whole-maze view always faces north, so the four keys (or the stick) mean up, right, down and left on
+        // the screen: north, east, south and west. Pressing one turns you that way and walks while it's held (a tap
+        // is one step); let it go while another is still held and you carry on that way. The walk-hold control
+        // (RT) still just walks on the way you face.
+        int _screenKey = -1; // the direction key in charge (the last one pressed that's still held), or -1
+
+        void ReadScreenSteering()
+        {
+            for (int k = 0; k < 4; k++)
+            {
+                bool held = TestHeldKeys != null ? TestHeldKeys[k] : KeyBindings.IsHeld(Actions[k]);
+                if (k == 0 && TestHeldKeys == null && held && PadInput.WalkHoldOnly && !KeyBindings.KeysHeld(Actions[0]))
+                    held = false; // (RT alone: walking on, not a turn north)
+                bool wasHeld = _wasHeld[k];
+                _wasHeld[k] = held;
+                if (held && !wasHeld) { _screenKey = k; SteerTo((Cardinal)k); }
+            }
+            if (_screenKey >= 0 && !_wasHeld[_screenKey])
+            {
+                _screenKey = -1;
+                for (int k = 0; k < 4; k++)
+                    if (_wasHeld[k]) { _screenKey = k; SteerTo((Cardinal)k); break; }
+            }
+        }
+
+        /// <summary>Face a compass direction (through the usual turn press, so turns are timed and recorded alike) and step that way.</summary>
+        void SteerTo(Cardinal dir)
+        {
+            var from = _pendingTurn ?? Facing;
+            OnKeyPressed(((int)dir - (int)from + 4) % 4);
+            _pendingStep = true;
+        }
+
+        /// <summary>
+        /// A turn pressed just after the runner crossed a tile's centre, while it's still on that tile (the owner's rule,
+        /// 2026-12-02: "if you execute a turn on a tile it should happen on that tile. That's how late turns work too"):
+        /// it turns there, not a tile later. It works exactly like the late window at a wall: the step under way is taken
+        /// back (and the momentum rules with it), as if the runner had stopped at that centre, and the turn is timed late
+        /// there (perfect just past the centre, then less and less kept), and it sets off on the new way from where it is.
+        /// Only while it's on that tile (the late window: half the step that brought it there), only if it was carrying
+        /// straight on and keeps going, and only if the new way is open from that tile. (Before, a turn pressed a moment
+        /// past the centre was judged perfect against it but taken at the next centre: the runner ran on through the tile.)
+        /// </summary>
+        bool TryTakeBackForTurn(Cardinal dir)
+        {
+            if (!_moving || !_stepChained || _turnJudged || rooted || _pendingTurn.HasValue) return false;
+            if (!(ForwardHeld || AutoRun)) return false;
+            double into = ClockAt(-1) - LastStepStart;
+            if (into < 0 || into > Speedrun.LateWindow * _arrivedDur) return false;
+            var maze = universes.CurrentUniverse.maze;
+            var to = _fromCell + dir.Step();
+            if (!maze.CanMove(_fromCell, dir) || (cellBlocked != null && cellBlocked(to)) || !Tutorial.CanEnter(to) || MultiplayerSession.TrailsBlocksTurn(_fromCell, dir))
+                return false;
+            Cell = _fromCell;
+            _moving = false;
+            _drawFix = Vector3.zero; _drawFixFromT = 1f;
+            TakeBacks++; TakenBackTo = _fromCell;   // (for the run guard: back onto the tile it had just left is no jump)
+            _cornerFromTakeBack = true;
+            // (Its new step starts at the end of this frame, as the timing must; the drawn runner carries on this frame's
+            // travel meanwhile, so it never pauses: the new step's line starts from there.)
+            if (_drawnSeen) transform.position += _drawnVel * Time.deltaTime;
+            if (Speedrun.Momentum)
+            {
+                RunRecorder.TakeBack(this, ClockAt(-1));
+                SpeedMult = Speedrun.TakeBackStep();   // (the speed it reached that centre with)
+                _held = true; _heldTimed = false; _heldFrom = LastArrival; _heldDur = _arrivedDur;   // (that centre's late window)
+            }
+            return true;
+        }
+
         /// <param name="quarterTurns">0 forward, 1 right, 2 back, 3 left.</param>
         void OnKeyPressed(int quarterTurns)
         {
             LastPressAt = Time.time;
+            if (quarterTurns != 0) TryTakeBackForTurn((Cardinal)(((int)Facing + quarterTurns) % 4));
             if (quarterTurns == 0)
             {
                 _pendingStep = true; // forward never changes direction
@@ -323,8 +526,7 @@ namespace Lenticular
                 if (kind != 0)
                 {
                     judgedSpeed = Speedrun.TurnSpeed(_turnOffset, _turnEarly, kind, held);
-                    SpeedMult = judgedSpeed;
-                    if (_moving) _moveDuration = universes.CurrentUniverse.maze.cellSize / Pace(judgedSpeed);
+                    ChangeStepSpeed(judgedSpeed);
                     _turnJudged = true;
                     if (held) _heldTimed = true;
                 }
@@ -379,6 +581,7 @@ namespace Lenticular
         /// <summary>Put the player back on a cell, standing still, facing a direction.</summary>
         public void ResetTo(Vector2Int cell, Cardinal facing)
         {
+            _cornerT = 0f; _drawnSeen = false; _cornerFromTakeBack = false;   // (put somewhere else: no corner from the jump)
             if (_shifting) universes.EndShift();
             _shifting = false;
             _moving = false;
@@ -428,8 +631,7 @@ namespace Lenticular
                 {
                     float off = TileOffsetAt(pressed, out bool early);
                     speed = Speedrun.ShiftSpeed(off, early, held);
-                    SpeedMult = speed;
-                    if (_moving) _moveDuration = universes.CurrentUniverse.maze.cellSize / Pace(speed);
+                    ChangeStepSpeed(speed);
                     if (held) _heldTimed = true;
                 }
                 RunRecorder.Shift(this, _tAtClock, ClockAt(pressed), fromDim, destination, speed, held); // (the run's recording)
@@ -479,10 +681,13 @@ namespace Lenticular
             SpeedMult = mult;
             _moveFrom = transform.position;
             _fromCell = Cell;
+            _stepChained = chained;
             Cell += Facing.Step();
             _moveTo = maze.CellCenter(Cell);
             _moveDuration = maze.cellSize / Pace(mult);
             _moveT = 0f;
+            _drawFix = Vector3.zero; _drawFixFromT = 1f;
+            BeginCorner();
             _moving = true;
             return true;
         }
@@ -493,7 +698,7 @@ namespace Lenticular
             _moveT += dt / _moveDuration;
             if (_moveT < 1f)
             {
-                transform.position = Vector3.Lerp(_moveFrom, _moveTo, Speedrun.StepEase(_moveT, _stepFromMult, SpeedMult));   // (smooth momentum)
+                transform.position = Vector3.Lerp(_moveFrom, _moveTo, Speedrun.StepEase(_moveT, _stepFromMult, SpeedMult)) + DrawFix + CornerFix;   // (smooth momentum; rounded corners)
                 return 0f;
             }
 

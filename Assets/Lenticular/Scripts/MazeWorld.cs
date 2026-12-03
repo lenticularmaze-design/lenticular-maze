@@ -198,8 +198,6 @@ namespace Lenticular
 
         Transform _startPad, _goalPad, _gem;
         bool _menuOpen;
-        MazeSizeOption _menuSize;
-        MazeDifficulty _menuDifficulty;
         bool _enterWasDown;
         GUIStyle _title, _label, _info, _desc, _button, _selected;
 
@@ -259,6 +257,7 @@ namespace Lenticular
             ApplyEnvironment();
             if (auraShader == null) auraShader = Shader.Find("Lenticular/WispAura");
             RunnerLibrary.Build(RunnerIndex, mover.transform, mover.gameObject.layer, litShader, watercolorShader, auraShader);
+            if (mover.GetComponent<RunnerSounds>() == null) mover.gameObject.AddComponent<RunnerSounds>(); // (footsteps, wings, engines: your runner's own sounds)
 
             CreateMarkers();
             int seed = fixedSeed > 0 ? 1 + (fixedSeed - 1) % (SeedCode.MazeNumberLimit - 1) : NewSeed();
@@ -3102,7 +3101,6 @@ namespace Lenticular
             if (SecretSeed) return; // nor in a Daily or Monthly challenge (Home leaves it)
 
             if (!ReplayViewer.Active && KeyBindings.WasPressed(GameAction.NewMaze)) SetMenu(!_menuOpen);   // (the replay viewer uses A itself)
-            if (_menuOpen && enterPressed) GenerateFromMenu();
         }
 
         /// <summary>Haunted House candles flicker in steps, 12 times a second, like stop-motion frames.</summary>
@@ -3155,14 +3153,10 @@ namespace Lenticular
             _firefly.SetColor("_EmissionColor", FireflyColor * (2.6f * f));
         }
 
+        /// <summary>The New Maze window (N): open or shut. TitleScreen draws it (TitleScreenNewMaze).</summary>
         public void SetMenu(bool open)
         {
             _menuOpen = open;
-            if (open)
-            {
-                _menuSize = CurrentSize;
-                _menuDifficulty = CurrentDifficulty;
-            }
             // Pause the player's controls while the menu is up.
             SetControls(!open);
         }
@@ -3173,62 +3167,6 @@ namespace Lenticular
             mover.inputEnabled = on;
             var shifter = mover.GetComponent<DimensionShifter>();
             if (shifter != null) shifter.enabled = on;
-        }
-
-        void GenerateFromMenu()
-        {
-            if (!Demo.MazeAllowed) return; // (the demo: today's new random mazes are used up)
-            SetMenu(false);
-            Demo.CountMaze();
-            Generate(_menuSize, _menuDifficulty, NewSeed(), CurrentShape); // same shape, new maze
-        }
-
-        void OnGUI() => PadNav.Run(this, DrawGui); // (controller navigation: see PadNav)
-
-        void DrawGui()
-        {
-            UiScale.Begin();
-            if (TitleScreen.IsOpen) return;
-            InitStyles();
-
-            if (!_menuOpen) return;
-
-            GUI.depth = -10;
-            var panel = new Rect((UiScale.W - 640) / 2f, (UiScale.H - 400) / 2f, 640, 400);
-            UiLook.Window(panel, new Color(0f, 0f, 0f, 0.94f));
-
-            TextFit.Label(new Rect(panel.x, panel.y + 16, panel.width, 44), Loc.T("NEW MAZE"), _title);
-
-            float x0 = panel.x + 30, w = (panel.width - 60 - 3 * 10) / 4f;
-            TextFit.Label(new Rect(x0, panel.y + 70, 400, 30), Loc.T("Size"), _label);
-            var sizes = new[] { MazeSizeOption.Small, MazeSizeOption.Medium, MazeSizeOption.Large, MazeSizeOption.Huge };
-            for (int i = 0; i < 4; i++)
-            {
-                int n = (int)sizes[i];
-                var r = new Rect(x0 + i * (w + 10), panel.y + 102, w, 46);
-                if (PadNav.Button(r, $"{Loc.T(sizes[i].ToString())}\n{n} × {n}", sizes[i] == _menuSize ? _selected : _button)) _menuSize = sizes[i];
-            }
-
-            TextFit.Label(new Rect(x0, panel.y + 162, 400, 30), Loc.T("Difficulty"), _label);
-            var diffs = (MazeDifficulty[])System.Enum.GetValues(typeof(MazeDifficulty));
-            float dw = (panel.width - 60 - (diffs.Length - 1) * 10) / diffs.Length;
-            for (int i = 0; i < diffs.Length; i++)
-            {
-                var pr = Preset(diffs[i], (int)_menuSize);
-                var r = new Rect(x0 + i * (dw + 10), panel.y + 194, dw, 46);
-                string sub = diffs[i] == MazeDifficulty.Master ? Loc.F($"{pr.minShifts}+ · holes") : Loc.F($"{pr.minShifts}+ jumps");
-                if (PadNav.Button(r, $"{Loc.T(diffs[i].ToString())}\n{sub}", diffs[i] == _menuDifficulty ? _selected : _button)) _menuDifficulty = diffs[i];
-            }
-
-            TextFit.Label(new Rect(x0, panel.y + 256, panel.width - 60, 44),
-                Loc.T("Every maze is new. Each dimension has different walls; none reaches the goal alone.\nHarder = more one-dimension stretches, fewer shortcuts, more jumps needed."), _desc);
-
-            if (Demo.On) TextFit.Label(new Rect(panel.x + 30, panel.y + 372, panel.width - 60, 24), Demo.MazesLine, _desc);
-            GUI.enabled = Demo.MazeAllowed;
-            if (PadNav.Button(new Rect(panel.x + panel.width / 2f - 210, panel.y + 320, 200, 50), Loc.T("Generate  (Enter)"), _selected)) GenerateFromMenu();
-            GUI.enabled = true;
-            if (PadNav.Button(new Rect(panel.x + panel.width / 2f + 10, panel.y + 320, 200, 50),
-                    Loc.F($"Cancel  ({KeyBindings.DisplayName(GameAction.NewMaze)} / {KeyBindings.DisplayName(GameAction.TitleScreen)})"), _button)) SetMenu(false);
         }
 
         void InitStyles()

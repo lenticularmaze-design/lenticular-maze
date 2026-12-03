@@ -88,7 +88,7 @@ namespace Lenticular
             foreach (var t in _tracks) if (t.render != null && !t.render.IsCompleted) running++;
             int wanted = Mathf.Clamp(WantedTrack(), 0, TrackCount - 1);
             if (running < 2 && Begin(wanted)) running++;
-            if (title != null && title.SkinsMusicIndex >= 0 && wanted >= 1 && _tracks[wanted].ready)
+            if (Background.Threads && title != null && title.SkinsMusicIndex >= 0 && wanted >= 1 && _tracks[wanted].ready)   // (in a browser, nothing ahead of time: with one thread, making it would stop the game)
             {
                 int skins = TrackCount - 1;
                 if (running < 2 && Begin(1 + wanted % skins)) running++;
@@ -104,7 +104,7 @@ namespace Lenticular
             var theme = (MusicTheme)i;
             t.started = true;
             t.lastWanted = Time.unscaledTime;
-            t.render = Task.Run(() => LofiSynth.Render(theme));
+            t.render = Background.Run(() => LofiSynth.Render(theme));
             return true;
         }
 

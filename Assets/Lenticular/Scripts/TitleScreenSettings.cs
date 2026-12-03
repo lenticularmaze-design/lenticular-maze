@@ -103,12 +103,16 @@ namespace Lenticular
         static readonly Rect SettingsButton = new Rect(16f, 16f, 64f, 56f);
         const float SettingsItemH = 56f;
         const int ItemMute = 0, ItemGameSettings = 1, ItemLanguage = 2, ItemTutorial = 3, ItemFeedback = 4, ItemHelp = 5, ItemCredits = 6, ItemQuit = 7;
-        const int SettingsItems = 8;
+        static readonly int SettingsItems = WebEdition.On ? 3 : 8;
+
+        // The web has only Mute, Tutorial and Help (no settings, language, feedback, credits or quitting): their places in the list.
+        static bool ItemShown(int item) => !WebEdition.On || item == ItemMute || item == ItemTutorial || item == ItemHelp;
+        static int ItemSlot(int item) => !WebEdition.On ? item : item == ItemMute ? 0 : item == ItemTutorial ? 1 : 2;
 
         // The menu is as wide as its longest item in the language in use (never narrower than in English).
         float _settingsItemW = 300f;
 
-        Rect SettingsItem(int i) => new Rect(SettingsButton.x, SettingsButton.yMax + 10f + i * (SettingsItemH + 8f), _settingsItemW, SettingsItemH);
+        Rect SettingsItem(int i) => new Rect(SettingsButton.x, SettingsButton.yMax + 10f + ItemSlot(i) * (SettingsItemH + 8f), _settingsItemW, SettingsItemH);
 
         int _settingsReturn = -1;   // the settings-menu item whose window is open (-1 none)
 
@@ -155,18 +159,18 @@ namespace Lenticular
             UiLook.Popup(list, new Color(0.06f, 0.06f, 0.09f, 0.97f));
             int navLayer = PadNav.PushFront(); // (in front of the page, which is drawn after it)
             if (PadNav.Button(SettingsItem(ItemMute), labels[ItemMute], _midButton)) { _languageOpen = false; SetMuted(!Muted); }
-            if (PadNav.Button(SettingsItem(ItemGameSettings), labels[ItemGameSettings], _midButton)) { OpenGameSettings(); _settingsReturn = ItemGameSettings; }
-            if (PadNav.Button(SettingsItem(ItemLanguage), labels[ItemLanguage], _languageOpen ? _toggleOn : _midButton))
+            if (ItemShown(ItemGameSettings) && PadNav.Button(SettingsItem(ItemGameSettings), labels[ItemGameSettings], _midButton)) { OpenGameSettings(); _settingsReturn = ItemGameSettings; }
+            if (ItemShown(ItemLanguage) && PadNav.Button(SettingsItem(ItemLanguage), labels[ItemLanguage], _languageOpen ? _toggleOn : _midButton))
             {
                 _languageOpen = !_languageOpen;
                 if (_languageOpen && PadInput.UsingGamepad) PadNav.FocusNear(ToScreenRect(LanguageItem(Loc.Current)));
             }
-            DrawGlobe(SettingsItem(ItemLanguage), 1f);
+            if (ItemShown(ItemLanguage)) DrawGlobe(SettingsItem(ItemLanguage), 1f);
             if (PadNav.Button(SettingsItem(ItemTutorial), labels[ItemTutorial], _midButton)) StartTutorial(fromSettings: true);
-            if (PadNav.Button(SettingsItem(ItemFeedback), labels[ItemFeedback], _midButton)) { _settingsOpen = false; SteamService.OpenStorePage(); }
+            if (ItemShown(ItemFeedback) && PadNav.Button(SettingsItem(ItemFeedback), labels[ItemFeedback], _midButton)) { _settingsOpen = false; SteamService.OpenStorePage(); }
             if (PadNav.Button(SettingsItem(ItemHelp), labels[ItemHelp], _midButton)) { _settingsOpen = false; _creditsPage = false; _helpWindow = true; _helpScroll = Vector2.zero; _settingsReturn = ItemHelp; }
-            if (PadNav.Button(SettingsItem(ItemCredits), labels[ItemCredits], _midButton)) { OpenCredits(); _settingsReturn = ItemCredits; }
-            if (PadNav.Button(SettingsItem(ItemQuit), labels[ItemQuit], _midButton)) { _settingsOpen = false; OpenQuitWindow(); _settingsReturn = ItemQuit; } // (the Quit game? window confirms)
+            if (ItemShown(ItemCredits) && PadNav.Button(SettingsItem(ItemCredits), labels[ItemCredits], _midButton)) { OpenCredits(); _settingsReturn = ItemCredits; }
+            if (ItemShown(ItemQuit) && PadNav.Button(SettingsItem(ItemQuit), labels[ItemQuit], _midButton)) { _settingsOpen = false; OpenQuitWindow(); _settingsReturn = ItemQuit; } // (the Quit game? window confirms)
 
             // The languages, beside the menu: each in its own name; picking one switches at once.
             var languages = LanguageList;
@@ -321,8 +325,8 @@ namespace Lenticular
             if (!_settingsOpen) return;
             UiLook.Popup(SettingsList, new Color(0.06f, 0.06f, 0.09f, 0.97f));
             var labels = SettingsLabels();
-            for (int i = 0; i < labels.Length; i++) MenuFace(SettingsItem(i), labels[i], i == ItemLanguage && _languageOpen ? _toggleOn : _midButton);
-            DrawGlobe(SettingsItem(ItemLanguage), 1f);
+            for (int i = 0; i < labels.Length; i++) if (ItemShown(i)) MenuFace(SettingsItem(i), labels[i], i == ItemLanguage && _languageOpen ? _toggleOn : _midButton);
+            if (ItemShown(ItemLanguage)) DrawGlobe(SettingsItem(ItemLanguage), 1f);
             if (!_languageOpen) return;
             UiLook.Popup(LanguageList, new Color(0.06f, 0.06f, 0.09f, 0.97f));
             var names = Loc.Names;
@@ -363,12 +367,16 @@ namespace Lenticular
                     ? Loc.F($"•  Flick the right stick toward a dimension's number on a number pad (7 up-left, 8 up, 9 up-right, 4 left, 6 right, 1 down-left, 2 down, 3 down-right; click the stick for 5), the same however many dimensions there are, or use {PadMap.Name(PadMap.Get(PadAction.PrevDimension))} / {PadMap.Name(PadMap.Get(PadAction.NextDimension))}, to shift into it. A wall in front of you here may be open there. Shifting never stops you moving.")
                     : Loc.T("•  Press a dimension's number key (1 to 9) to shift into it. A wall in front of you here may be open there. Shifting never stops you moving.")) + "\n" +
                 (pad
-                    ? Loc.F($"•  The maps (top left) show every dimension, numbered like a number pad. The white frame is your dimension, the white dot is you, green is the start, gold the goal. {map} opens the full map (hold {PadMap.Name(PadMap.Get(PadAction.PeekMap))} to peek at it).")
-                    : Loc.F($"•  The maps (top left) show every dimension, numbered like a number pad. The white frame is your dimension, the white dot is you, green is the start, gold the goal. {map} opens the full map.")) + "\n" +
+                    ? Loc.F($"•  The maps (top left) show every dimension, numbered like a number pad. The white frame is your dimension, the white dot is you, green is the start, gold the goal. Hold {map} or {PadMap.Name(PadMap.Get(PadAction.PeekMap))} to see the full map.")
+                    : Loc.F($"•  The maps (top left) show every dimension, numbered like a number pad. The white frame is your dimension, the white dot is you, green is the start, gold the goal. Hold {map} to see the full map.")) + "\n" +
+                (pad
+                    ? Loc.F($"•  {PadMap.Name(PadMap.Get(PadAction.Zoom))} changes the zoom. All the way out, the whole maze is in view and the left stick steers by the screen: push it the way you want to go.")
+                    : Loc.F($"•  The mouse wheel zooms. All the way out, the whole maze is in view and the keys steer by the screen: {fwd} up, {right} right, {back} down, {left} left. All the way in is first person.")) + "\n" +
+                (pad ? "" : Loc.T("•  In the close and mid views, move the mouse to swing the camera round your runner. Left-click, or leave the mouse still for 5 seconds, to bring the view home.") + "\n") +
                 Loc.T("•  Reach the gold goal. The clock starts on your first step. \"Min shifts\" is the fewest shifts the maze can be solved in: match it for a perfect run.") + "\n" +
                 Loc.T("•  On the home screen, pick the maze size, difficulty, number of dimensions, shape and mode, then START. Difficulty sets how many shifts a maze needs. Master adds holes: walk or shift onto one and you fall back to the start.") + "\n" +
                 Loc.T("•  Every maze has a seed code (shown top right). Share it, and load one with SEED on the home screen.") + "\n" +
-                Loc.F($"•  {restart} restarts the maze, {newMaze} opens the new maze menu, {view} switches to first person, {pause} pauses.");
+                Loc.F($"•  {restart} restarts the maze, {newMaze} opens the new maze menu, {view} switches to first person, {pause} stops the clock and asks before you leave.");
         }
 
         static string ChallengesText() =>
@@ -409,9 +417,9 @@ namespace Lenticular
         }
 
         static string ModesText() =>
-            Loc.T("•  Normal: the basic game. Restart any time; the pause menu stops the clock.") + "\n" +
-            Loc.T("•  Challenge: the map stays black until the clock starts (opening the full map starts it). No restarts, the pause menu doesn't stop the clock, and leaving ends the run. The seed is hidden until you solve it.") + "\n" +
-            Loc.T("•  Hardcore: the maps show only each dimension's outline, with no inner walls (Master holes still show). The seed is hidden until you solve it.") + "\n" +
+            Loc.T("•  Normal: the basic game. Restart any time; Esc stops the clock and asks before you leave.") + "\n" +
+            Loc.T("•  Challenge: the map stays black until the clock starts (opening the full map starts it). No restarts, Esc doesn't stop the clock, and leaving ends the run. The seed is hidden until you solve it.") + "\n" +
+            Loc.T("•  Hardcore: the maps show only each dimension's outline, with no inner walls (Master holes still show). The seed is hidden until you solve it, so leaving ends the run.") + "\n" +
             Loc.T("•  Hardcore Challenge: Hardcore and Challenge rules together.") + "\n" +
             Loc.T("•  Locked: a plasma field guards the goal. Find the key (cyan on the map) to lower it.") + "\n" +
             Loc.T("•  Locked Challenge, Locked Hardcore and Locked Hardcore Challenge: Locked, plus those rules.");
@@ -449,6 +457,8 @@ namespace Lenticular
                 sections.CopyTo(with, 1);
                 sections = with;
             }
+            // The web: just the general idea of the game (how to play, and the maze modes).
+            if (WebEdition.On && !_creditsPage) sections = new[] { (Loc.T("HOW TO PLAY"), HelpText()), (Loc.T("MODES"), ModesText()) };
             // A blank line between one point and the next (Help and Credits & Privacy alike).
             for (int i = 0; i < sections.Length; i++) sections[i] = (sections[i].Item1, sections[i].Item2.Replace("\n•", "\n\n•").TrimEnd());
             var view = new Rect(win.x + 30f, win.y + 64f, win.width - 60f, win.height - 64f - 96f);

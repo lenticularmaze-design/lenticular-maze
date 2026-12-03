@@ -134,7 +134,7 @@ namespace Lenticular
             if (!Enum.IsDefined(typeof(MazeShape), _shape)) _shape = MazeShape.Square;
             _mode = (GameMode)PlayerPrefs.GetInt(ModeKey, (int)GameMode.Normal);
             if (!Enum.IsDefined(typeof(GameMode), _mode)) _mode = GameMode.Normal;
-            _soloArcade = (ArcadeMode)PlayerPrefs.GetInt(SoloArcadeKey, 0);
+            _soloArcade = WebEdition.On ? ArcadeMode.None : (ArcadeMode)PlayerPrefs.GetInt(SoloArcadeKey, 0);   // (the web: no arcade)
             if (Array.IndexOf(MatchSettings.ArcadeModes, _soloArcade) < 0) _soloArcade = ArcadeMode.None;
             LimitToDemo();
             Open();
@@ -211,7 +211,7 @@ namespace Lenticular
 
         // ---------------- Pause menu ----------------
 
-        /// <summary>Stop time and show the pause menu (Continue / Restart level / Home).</summary>
+        /// <summary>Stop time and ask "Leave this maze?" (solo; matches and the tutorial have their own menu).</summary>
         public void Pause()
         {
             if (IsOpen || Paused) return;
@@ -265,8 +265,8 @@ namespace Lenticular
             bool wasPaused = Paused;
             Paused = false;
             Time.timeScale = 1f;
-            // Challenge: leaving the maze ends the run, so there's nothing to resume.
-            if (GameModes.HasChallengeRules(world.CurrentMode)) _gameInProgress = false;
+            // Challenge and Hardcore (seed hidden): leaving the maze ends the run, so there's nothing to resume.
+            if (LeavingLosesMaze || GameModes.HasChallengeRules(world.CurrentMode)) _gameInProgress = false;
             Open();
             if (world.SecretSeed) _page = Page.Challenges; // a Daily or Monthly run: back to the challenges
             if (wasPaused) PausedToHome?.Invoke();
@@ -299,7 +299,9 @@ namespace Lenticular
             if (mouse != null)
             {
                 var pos = mouse.position.ReadValue();
-                if ((pos - _lastMousePos).sqrMagnitude > 0.25f || mouse.leftButton.wasPressedThisFrame || mouse.rightButton.wasPressedThisFrame)
+                // (Free look: the mouse turns the view, so moving it never brings the pointer back.)
+                if (ThirdPersonCamera.FreeLookOn) _lastMousePos = pos;
+                else if ((pos - _lastMousePos).sqrMagnitude > 0.25f || mouse.leftButton.wasPressedThisFrame || mouse.rightButton.wasPressedThisFrame)
                 {
                     _lastMousePos = pos;
                     _mouseMovedAt = Time.unscaledTime;
@@ -317,6 +319,9 @@ namespace Lenticular
             bool hide = (playing && !_pointerWanted)
                 || (PadInput.UsingGamepad && !PadHost.PointerMode); // (a controller: no pointer, unless its left stick is moving one)
             if (Cursor.visible == hide) Cursor.visible = !hide;
+            // Free look: the hidden pointer is held in the window, so it can't wander off and click something else.
+            var lockWanted = playing && hide && ThirdPersonCamera.FreeLookOn ? CursorLockMode.Locked : CursorLockMode.None;
+            if (Cursor.lockState != lockWanted) Cursor.lockState = lockWanted;
         }
 
         void Update()
@@ -337,6 +342,7 @@ namespace Lenticular
             if (!IsOpen)
             {
                 if (ReplayViewer.Active) return;   // (watching a replay: the viewer has its own keys, Esc / B leave it)
+                if (!keysIgnored && !Paused) NewMazeKeys(enterPressed); // (Space on a solved maze; Enter in the New Maze window)
                 // In game: the Pause key (Esc by default) closes an open menu/map first,
                 // otherwise opens the pause menu; pressed again, it continues.
                 if (!backPressed) return;
@@ -345,7 +351,7 @@ namespace Lenticular
                 if (_forfeitConfirm) { _forfeitConfirm = false; return; } // Esc in the forfeit window: keep racing
                 if (_finishTimerConfirm) { _finishTimerConfirm = false; return; } // Esc in the finish-timer window: back to the pause menu
                 if (Paused) Continue();
-                else if (world.MenuOpen) world.SetMenu(false);
+                else if (world.MenuOpen) { if (_nmDrop >= 0) _nmDrop = -1; else world.SetMenu(false); }
                 else if (world.hud != null && world.hud.FullMapOpen) world.hud.ToggleFullMap();
                 else Pause();
                 return;
@@ -372,7 +378,7 @@ namespace Lenticular
                 else if (_seedWindow) CloseSeedWindow();                            // then aborts the window
                 else if (_openDropdown >= 0) _openDropdown = -1; // then closes an open drop-down
                 else if (_page != Page.Title) ShowTitle();
-                else _quitWindow = true;                         // on the home page itself: Quit game? window
+                else if (!WebEdition.On) _quitWindow = true;     // on the home page itself: Quit game? window (not on the web: a page can't quit)
             }
             else if (enterPressed && _page == Page.Title)
             {
@@ -422,7 +428,9 @@ namespace Lenticular
             if (!IsOpen)
             {
                 bool demoSolved = Demo.On && world != null && world.goal.Solved && !Tutorial.Active && !ReplayViewer.Active;
-                if (!Paused && !MultiplayerSession.InMatch && !MultiplayerSession.ShowingError && !demoSolved) return;
+                bool newMaze = world != null && world.MenuOpen && !Paused;
+                if (!newMaze) _nmWasOpen = false;
+                if (!Paused && !MultiplayerSession.InMatch && !MultiplayerSession.ShowingError && !demoSolved && !newMaze) return;
                 InitStyles();
                 GUI.depth = -20;
                 if (demoSolved && !Paused && !MultiplayerSession.InMatch && !world.MenuOpen && !world.hud.FullMapShowing) DrawStoreCorner();
@@ -433,6 +441,7 @@ namespace Lenticular
                 if (reporting) GUI.enabled = false;
                 if (MultiplayerSession.InMatch && !fullMap) DrawMatchOverlay(); // 3-2-1, name tags, spectating, leaderboard
                 if (Paused) DrawPause();
+                if (newMaze) { DrawNewMazeWindow(); _nmWasOpen = true; }
                 GUI.enabled = true;
                 if (reporting) DrawReportWindow();
                 if (!fullMap) DrawMultiplayerError();
@@ -447,9 +456,10 @@ namespace Lenticular
             DrawTitle(new Rect(0, titleTop, UiScale.W, 150));
             float contentTop = titleTop + 190f;
 
-            // Steam connection status, bottom-left. Click it to reconnect (or refresh the name).
+            // Steam connection status, bottom-left. Click it to reconnect (or refresh the name). (Not on the web: no Steam there.)
             _body.alignment = TextAnchor.LowerLeft;
             _body.fontSize = 18;
+            if (!WebEdition.On) {
             string steamText = SteamService.Ready ? Loc.F($"Steam: signed in as {SteamService.PlayerName}")
                 : Time.unscaledTime < _steamRetryShownUntil ? Loc.T("Steam: still offline. Is Steam open and signed in? (click to retry)")
                 : Loc.T("Steam: offline (click to reconnect)");
@@ -465,10 +475,11 @@ namespace Lenticular
                 Event.current.Use();
                 if (!SteamService.Reconnect()) _steamRetryShownUntil = Time.unscaledTime + 4f;
             }
+            }
             // Game version, bottom-right (for bug reports).
             _body.alignment = TextAnchor.LowerRight;
             _body.normal.textColor = new Color(0.7f, 0.7f, 0.75f);
-            TextFit.Label(new Rect(UiScale.W - 216f, UiScale.H - 44f, 200f, 32f), Loc.Keep(Demo.On ? $"v{Application.version}  DEMO" : TestBuild.On ? $"v{Application.version}  TEST BUILD" : $"v{Application.version}"), _body);
+            TextFit.Label(new Rect(UiScale.W - 216f, UiScale.H - 44f, 200f, 32f), Loc.Keep(WebEdition.On ? $"v{Application.version}  WEB" : Demo.On ? $"v{Application.version}  DEMO" : TestBuild.On ? $"v{Application.version}  TEST BUILD" : $"v{Application.version}"), _body);
             _body.fontSize = 14;
             _body.alignment = TextAnchor.MiddleCenter;
             _body.normal.textColor = new Color(0.85f, 0.85f, 0.9f);
@@ -509,29 +520,7 @@ namespace Lenticular
             Fill(new Rect(0, 0, UiScale.W, UiScale.H), new Color(0.02f, 0.02f, 0.05f, 0.6f));
             if (MultiplayerSession.InMatch) { DrawMatchPause(); return; }
             if (Tutorial.Active) { DrawTutorialPause(); return; }
-            // Challenge modes have no Restart, and Home ends the run.
-            bool challenge = GameModes.HasChallengeRules(world.CurrentMode);
-            int buttons = challenge ? 2 : 3;
-            const float bh = 64f, gap = 16f;
-            float w = challenge ? 520f : 420f; // (a challenge's name goes in the heading: "PAUSED  ·  LOCKED HARDCORE CHALLENGE")
-            float h = 90f + buttons * bh + (buttons - 1) * gap + 70f;
-            var panel = new Rect((UiScale.W - w) / 2f, (UiScale.H - h) / 2f, w, h);
-            UiLook.Panel(panel, new Color(0f, 0f, 0f, 0.82f));
-
-            TextFit.Label(new Rect(panel.x, panel.y + 22, panel.width, 44), challenge ? Loc.F($"PAUSED  ·  {Loc.Upper(Loc.T(GameModes.Label(world.CurrentMode)))}") : Loc.T("PAUSED"), _label);
-            float y = panel.y + 90f, x = panel.x + 40f, bw = w - 80f;
-            if (PadNav.Button(new Rect(x, y, bw, bh), Loc.T("CONTINUE"), _heroButton)) Continue();
-            y += bh + gap;
-            if (!challenge)
-            {
-                if (PadNav.Button(new Rect(x, y, bw, bh), Loc.T("RESTART LEVEL"), _bigButton)) RestartLevel();
-                y += bh + gap;
-            }
-            if (PadNav.Button(new Rect(x, y, bw, bh), challenge ? Loc.T("HOME  (ENDS RUN)") : Loc.T("HOME"), _bigButton)) GoHome();
-            TextFit.Label(new Rect(panel.x, panel.yMax - 50, panel.width, 30),
-                challenge ? Loc.F($"The clock is still running  ·  {KeyBindings.Hint(GameAction.TitleScreen)} to continue")
-                          : Loc.F($"{KeyBindings.Hint(GameAction.TitleScreen)} to continue"), _body);
-            if (Speedrun.Active) DrawSpeedrunTools(panel); // SPEEDRUN PROTOTYPE
+            DrawLeaveCheck(); // (solo: "Leave this maze?" in place of the old pause menu: see TitleScreenNewMaze)
         }
 
         /// <summary>The title as one coloured layer per dimension, drifting apart and back like a lenticular print.</summary>
@@ -595,7 +584,8 @@ namespace Lenticular
             TextFit.Label(new Rect(seedBox.x + 12f, seedBox.y, seedBox.width - 20f, seedBox.height), soloArcade ? Loc.T("Random") : Demo.On ? Loc.T("Pick a maze…") : Loc.T("Load seed…"), _dropText);
             GUI.enabled = seedWasEnabled;
 
-            // Row 2, beside SEED: the box that opens the multiplayer window. (One spot left free after it.)
+            // Row 2, beside SEED: the box that opens the multiplayer window. (One spot left free after it.) (Not on the web.)
+            if (!WebEdition.On) {
             var mpBox = new Rect(x0 + 2f * (mw + 12f), y + rowStep + 30f, mw, 48f);
             TextFit.Label(new Rect(mpBox.x - 6f, mpBox.y - 30f, mpBox.width + 12f, 26), Loc.T("MULTIPLAYER"), _label);
             if (PadNav.Button(mpBox, GUIContent.none, _dropHeader)) { if (Demo.Released) Demo.OpenStore(); else OpenMultiplayerWindow(); }
@@ -613,6 +603,7 @@ namespace Lenticular
             if (PadNav.Button(lbBox, GUIContent.none, _dropHeader)) { if (Demo.On) Demo.OpenStore(); else OpenLeaderboards(); }
             _dropText.normal.textColor = Gold;
             TextFit.Label(new Rect(lbBox.x + 12f, lbBox.y, lbBox.width - 20f, lbBox.height), Demo.On ? Demo.StoreLabel : Loc.T("View rankings…"), _dropText);
+            }
 
             for (int i = 0; i < menus.Length; i++)
             {
@@ -621,7 +612,8 @@ namespace Lenticular
             }
 
             y += rowStep * ((menus.Length + columns - 1) / columns);
-            float bw = (panelW - 3 * 12) / 4f;
+            int buttons = WebEdition.On ? 3 : 4;   // (the web: no CHALLENGES)
+            float bw = (panelW - (buttons - 1) * 12) / buttons;
             if (_canResume)
             {
                 if (PadNav.Button(new Rect(x0, y, panelW, 64), Loc.T("RESUME"), _heroButton)) Resume();
@@ -635,7 +627,7 @@ namespace Lenticular
             if (PadNav.Button(new Rect(x0 + bw + 12, y, bw, 64), Loc.T("CONTROLS"), _bigButton)) ShowControls();
             if (FitButton(new Rect(x0 + 2 * (bw + 12), y, bw, 64), Loc.T("APPEARANCE"), _bigButton)) ShowSkins();
             // (First-person view is now toggled in game, with Shift by default.)
-            ChallengesButton(new Rect(x0 + 3 * (bw + 12), y, bw, 64));
+            if (!WebEdition.On) ChallengesButton(new Rect(x0 + 3 * (bw + 12), y, bw, 64));
 
             // The open list is drawn last, on top of everything else on the page.
             if (_openDropdown >= 0 && _openDropdown < menus.Length)
@@ -917,9 +909,9 @@ namespace Lenticular
             TextFit.Label(new Rect(win.x + 20f, win.y + 248f, win.width - 40f, 30f), info, _seedInfo);
 
             // Run as: one box showing both choices; each click switches to the other.
-            var toggle = new Rect(win.center.x - 310f, win.y + 318f, 300f, 50f);   // (SPEEDRUN PROTOTYPE: moved left for the speedrun toggle; was centred)
+            var toggle = new Rect(WebEdition.On ? win.center.x - 150f : win.center.x - 310f, win.y + 318f, 300f, 50f);   // (SPEEDRUN PROTOTYPE: moved left for the speedrun toggle; was centred, and is on the web: no training there)
             TextFit.Label(new Rect(toggle.x, win.y + 290f, toggle.width, 26f), Loc.T("RUN AS"), _colHeader);
-            DrawSpeedrunSeedToggle(new Rect(win.center.x + 10f, win.y + 318f, 300f, 50f), win.y + 290f); // SPEEDRUN PROTOTYPE
+            if (!WebEdition.On) DrawSpeedrunSeedToggle(new Rect(win.center.x + 10f, win.y + 318f, 300f, 50f), win.y + 290f); // SPEEDRUN PROTOTYPE
             if (PadNav.Button(toggle, GUIContent.none, _dropHeader)) _seedLocked = !_seedLocked;
             var left = new Rect(toggle.x, toggle.y, toggle.width / 2f, toggle.height);
             var right = new Rect(toggle.center.x, toggle.y, toggle.width / 2f, toggle.height);
@@ -1021,7 +1013,7 @@ namespace Lenticular
             // The maze modes, then the arcade modes (played solo against a lobby full of bots). An arcade
             // pick greys out the maze settings: each round rolls its own map, as online.
             var modes = GameModes.MenuOrder;
-            var arcade = MatchSettings.ArcadeModes;
+            var arcade = WebEdition.On ? new ArcadeMode[0] : MatchSettings.ArcadeModes;   // (the web: the maze modes only)
             var modeText = new string[modes.Length + arcade.Length];
             for (int i = 0; i < modes.Length; i++) modeText[i] = Loc.T(GameModes.Label(modes[i]));
             for (int i = 0; i < arcade.Length; i++) modeText[modes.Length + i] = Loc.F($"Arcade: {Loc.T(MatchSettings.ArcadeName(arcade[i]))}");

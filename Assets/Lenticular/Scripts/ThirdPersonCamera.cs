@@ -51,7 +51,7 @@ namespace Lenticular
         static int s_sessionLevel;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        static void ResetStatics() { s_firstPerson = -1; s_sessionLevel = 0; }
+        static void ResetStatics() { s_firstPerson = -1; s_sessionLevel = 0; SteersByScreen = false; FreeLookOn = false; }
 
         /// <summary>First-person view on or off (saved).</summary>
         public static bool FirstPerson
@@ -115,6 +115,7 @@ namespace Lenticular
         void OnDisable()
         {
             // The title screen takes over the camera: show the runner and restore the lens.
+            SteersByScreen = false;
             ShowAvatar();
             if (_cam != null) _cam.fieldOfView = _baseFov;
         }
@@ -141,6 +142,12 @@ namespace Lenticular
 
         /// <summary>Zoomed out to the whole-maze view?</summary>
         public bool ZoomedOut => _level == 2;
+
+        /// <summary>
+        /// Zoomed right out (the whole-maze view, which always faces north and holds still): the runner steers by the
+        /// screen, not by the way it faces (the owner's design, 2026-12-02). See CardinalMover.SteersByScreen.
+        /// </summary>
+        public static bool SteersByScreen { get; private set; }
         /// <summary>The zoom level: 0 = behind the runner, 1 = mid (higher, still following the runner), 2 = the whole maze.</summary>
         public int ZoomLevel => _level;
         /// <summary>The view shown, 0..2 (between levels while swooping).</summary>
@@ -154,7 +161,14 @@ namespace Lenticular
             // Zoom: three views, one step per wheel notch or key press. Wheel down or the Zoom out key
             // (numpad - by default) goes out; wheel up or Zoom in (numpad +) comes back in. The wheel
             // can't be rebound; the keys can (Controls).
-            if (!TitleScreen.Blocking && !FirstPerson)
+            // (Zooming in from the close view goes on into first person, and zooming out of first person comes back to it.)
+            if (!TitleScreen.Blocking && FirstPerson)
+            {
+                var m = UnityEngine.InputSystem.Mouse.current;
+                bool outAsk = (m != null && m.scroll.ReadValue().y < -0.01f) || KeyBindings.WasPressed(GameAction.ZoomOut);
+                if (outAsk) { FirstPerson = false; _level = 0; _blend = 0f; s_sessionLevel = 0; }
+            }
+            else if (!TitleScreen.Blocking)
             {
                 int ask = 0; // +1 out, -1 in
                 var mouse = UnityEngine.InputSystem.Mouse.current;
@@ -174,9 +188,180 @@ namespace Lenticular
                 int before = _level;
                 if (ask > 0 && _level < 2 && AllowZoomOut()) _level++;
                 else if (ask < 0 && _level > 0) _level--;
+                else if (ask < 0 && _level == 0 && _blend < 0.05f) FirstPerson = true; // (in past the close view: first person)
                 if (_level != before || PadInput.ZoomCycle) s_sessionLevel = _level; // (remembered for the next run, this session)
             }
             _blend = Mathf.MoveTowards(_blend, _level, Time.unscaledDeltaTime / Mathf.Max(0.05f, swoopTime * 100f / GameSettings.ZoomSpeed)); // (Gameplay Settings: zoom transition speed)
+            SteersByScreen = _level == 2 && !FirstPerson && isActiveAndEnabled;
+            UpdateFreeLook();
+        }
+
+        // ---------------- Free look (the owner's design, 2026-12-02) ----------------
+        // In the close and mid views the mouse swings the camera round the runner (so they always stay on screen),
+        // at that zoom's distance; it keeps following them as they move. Leave the mouse still for FreeLookReturn
+        // seconds, or left-click (the "Home camera" pop-up by the compass, MazeHud.DrawHomeHint), and the view
+        // goes back to the standard one for that zoom; the mouse can't move it again until it's back. Not in first
+        // person or the whole-maze view. While it's on, moving the mouse never shows the pointer
+        // (TitleScreen.UpdateMatchCursor), and the pointer is held in the window.
+
+        const float FreeLookReturn = 5f;        // seconds of a still mouse before the view goes back by itself
+        const float FreeLookDegPerPixel = 0.12f; // mouse sensitivity
+        const float FreeLookEase = 0.45f;       // seconds (roughly) the view takes to settle back by itself
+        const float FreeLookHomeEase = 0.2f;    // the same after a left click
+        const float HighestLook = 85f;          // degrees above level, at most (never right overhead)
+
+        float _lookYaw, _lookPitch;   // the swing from the standard view: round the runner, and up (+) or down in degrees
+        float _lookYawVel, _lookPitchVel;
+        float _lookMovedAt = -100f;
+        bool _homing, _homingFast;    // going back to the standard view (the mouse waits till it's there)
+
+        // Steadiness (2026-12-02: the owner saw the view stutter while running, while the build's frames were perfectly
+        // even; free look took every count of the mouse at once). The look the mouse asks for (_want*) is eased to
+        // (_lookYaw/_lookPitch shown) over FreeLookGlide; from the standard view, the mouse has to move FreeLookStartPx
+        // within FreeLookStartWindow before the view moves at all (a hand resting on it does nothing); and for a few frames
+        // after free look comes back on or the pointer is locked again (the map closing, say), movement is ignored
+        // (locking the pointer can report a jump of its own).
+        const float FreeLookGlide = 0.05f, FreeLookStartPx = 10f, FreeLookStartWindow = 0.3f;
+        const int FreeLookSettleFrames = 3;
+        float _wantYaw, _wantPitch;
+        Vector2 _nudge; float _nudgeSince = -1f;
+        int _ignoreFrames;
+        bool _wasOn; CursorLockMode _lockWas;
+        bool _lmbWas;
+
+        bool AtHome => _lookYaw == 0f && _lookPitch == 0f && _wantYaw == 0f && _wantPitch == 0f;
+
+        /// <summary>The mouse is turning the view right now (so moving it shows no pointer).</summary>
+        public static bool FreeLookOn { get; private set; }
+
+        /// <summary>The camera is off its standard view and a left click would bring it home (the HUD shows the pop-up).</summary>
+        public static bool HomeHintShowing { get; private set; }
+
+        /// <summary>Is free look allowed right now (in play, close or mid view, nothing open over the game)?</summary>
+        bool FreeLookAllowed()
+        {
+            if (TitleScreen.Blocking || FirstPerson || _level >= 2 || ReplayViewer.Active || !isActiveAndEnabled) return false;
+            if (_goal == null) _goal = FindAnyObjectByType<MazeGoal>();
+            var world = _goal != null ? _goal.world : null;
+            if (world == null) return false;
+            if (world.MenuOpen || (world.hud != null && world.hud.FullMapOpen)) return false;
+            if (_goal.Solved) return false; // (the solved panel's buttons want the pointer)
+            if (world.ChallengeRules && !_goal.Timing) return false; // (Challenge: looking round mustn't peek before the clock runs)
+            return true;
+        }
+
+        void UpdateFreeLook()
+        {
+            FreeLookOn = FreeLookAllowed();
+            if (FirstPerson || (_level == 2 && _blend >= 1.999f))
+            {
+                // First person and the whole-maze view: always the standard view (and it starts there next time).
+                _lookYaw = _lookPitch = _lookYawVel = _lookPitchVel = _wantYaw = _wantPitch = 0f;
+                _homing = _homingFast = false;
+                HomeHintShowing = false;
+                _nudge = Vector2.zero; _nudgeSince = -1f;
+                return;
+            }
+            // Settle after free look comes back on, or the pointer is locked again.
+            if (FreeLookOn != _wasOn || Cursor.lockState != _lockWas) _ignoreFrames = FreeLookSettleFrames;
+            _wasOn = FreeLookOn; _lockWas = Cursor.lockState;
+            var mouse = UnityEngine.InputSystem.Mouse.current;
+            bool lmb = mouse != null && mouse.leftButton.isPressed, clicked = lmb && !_lmbWas; // (held-state edge, like KeyBindings)
+            _lmbWas = lmb;
+            if (FreeLookOn && mouse != null && !_homing)
+            {
+                Vector2 d = mouse.delta.ReadValue();
+                if (_ignoreFrames > 0) { _ignoreFrames--; d = Vector2.zero; }
+                if (d.sqrMagnitude > 0.01f && AtHome)
+                {
+                    // From the standard view: only a real move starts it (the counts gathered so far are used, so nothing is lost).
+                    if (_nudgeSince < 0f || Time.unscaledTime - _nudgeSince > FreeLookStartWindow) { _nudge = Vector2.zero; _nudgeSince = Time.unscaledTime; }
+                    _nudge += d;
+                    if (_nudge.magnitude < FreeLookStartPx) d = Vector2.zero;
+                    else { d = _nudge; _nudge = Vector2.zero; _nudgeSince = -1f; }
+                }
+                if (d.sqrMagnitude > 0.01f)
+                {
+                    _lookMovedAt = Time.unscaledTime;
+                    _wantYaw = Mathf.Repeat(_wantYaw + d.x * FreeLookDegPerPixel + 180f, 360f) - 180f;
+                    _wantPitch -= d.y * FreeLookDegPerPixel; // (mouse up: the camera goes lower, to look up; the limits are applied with the pose)
+                }
+                // Left click: home now.
+                if (!AtHome && clicked) { _homing = true; _homingFast = true; }
+            }
+            if (!AtHome && !_homing && Time.unscaledTime - _lookMovedAt >= FreeLookReturn) { _homing = true; _homingFast = false; }
+            if (!_homing)
+            {
+                // The shown look glides to the one asked for.
+                float k = 1f - Mathf.Exp(-Time.unscaledDeltaTime / FreeLookGlide);
+                _lookYaw = Mathf.LerpAngle(_lookYaw, _wantYaw, k);
+                _lookPitch = Mathf.Lerp(_lookPitch, _wantPitch, k);
+                if (Mathf.Abs(Mathf.DeltaAngle(_lookYaw, _wantYaw)) < 0.001f) _lookYaw = _wantYaw;
+                if (Mathf.Abs(_lookPitch - _wantPitch) < 0.001f) _lookPitch = _wantPitch;
+            }
+            if (_homing)
+            {
+                _wantYaw = _wantPitch = 0f;
+                float ease = _homingFast ? FreeLookHomeEase : FreeLookEase;
+                _lookYaw = Mathf.SmoothDampAngle(_lookYaw, 0f, ref _lookYawVel, ease, Mathf.Infinity, Time.unscaledDeltaTime);
+                _lookPitch = Mathf.SmoothDamp(_lookPitch, 0f, ref _lookPitchVel, ease, Mathf.Infinity, Time.unscaledDeltaTime);
+                if (Mathf.Abs(_lookYaw) < 0.05f && Mathf.Abs(_lookPitch) < 0.05f)
+                {
+                    _lookYaw = _lookPitch = _lookYawVel = _lookPitchVel = 0f;
+                    _homing = _homingFast = false;
+                    _lookMovedAt = -100f;
+                }
+            }
+            HomeHintShowing = FreeLookOn && !AtHome && !_homing;
+        }
+
+        /// <summary>
+        /// The free look on top of a standard view: the camera swung round the runner (the point it looks at) by the
+        /// look's angles, so the runner stays on screen. It never drops below the wall tops (no wall can come between)
+        /// and anything taller pulls it in, as the standard view does. Faded out on the way to the whole-maze view.
+        /// </summary>
+        void ApplyFreeLook(ref Vector3 position, ref Quaternion rotation)
+        {
+            float weight = Mathf.Clamp01(2f - _blend);
+            if (weight <= 0f || AtHome || target == null) return;
+            Vector3 pivot = target.position + Vector3.up * lookHeight;
+            Vector3 off = position - pivot;
+            float dist = off.magnitude;
+            if (dist < 0.05f) return;
+            // The height limits, as angles above level seen from the runner.
+            float e0 = Mathf.Asin(Mathf.Clamp(off.y / dist, -1f, 1f)) * Mathf.Rad2Deg;
+            float lowest = Mathf.Asin(Mathf.Clamp((target.position.y + wallTop + 0.6f - pivot.y) / dist, -1f, 1f)) * Mathf.Rad2Deg;
+            lowest = Mathf.Min(Mathf.Max(lowest, 5f), e0);
+            _lookPitch = Mathf.Clamp(_lookPitch, lowest - e0, Mathf.Max(HighestLook, e0) - e0);
+            _wantPitch = Mathf.Clamp(_wantPitch, lowest - e0, Mathf.Max(HighestLook, e0) - e0);   // (so the mouse can't wind up past the limit)
+
+            float yaw = _lookYaw * weight, up = _lookPitch * weight;
+            var turn = Quaternion.AngleAxis(yaw, Vector3.up);
+            Vector3 off1 = turn * off;
+            Vector3 axis = Vector3.Cross(off1, Vector3.up);
+            if (axis.sqrMagnitude < 1e-6f) return;
+            axis.Normalize();
+            var lift = Quaternion.AngleAxis(up, axis);
+            if (((lift * off1).y - off1.y) * up < 0f) lift = Quaternion.AngleAxis(-up, axis); // (+ is always higher)
+            var q = lift * turn;
+            Vector3 swung = q * off;
+            Vector3 forward = q * (rotation * Vector3.forward);
+            rotation = Quaternion.LookRotation(forward, Vector3.up);
+
+            // Something taller than the walls in the way: pull in, as the standard view does (checked above the wall tops).
+            Vector3 dir = swung / dist;
+            float clear = dir.y > 0.05f ? Mathf.Max(0f, (target.position.y + wallTop + probeRadius - pivot.y) / dir.y) : 0f;
+            if (clear < dist - 0.01f)
+            {
+                Vector3 from = pivot + dir * clear;
+                int mask = universes != null ? 1 << universes.CurrentUniverse.layer : Physics.DefaultRaycastLayers;
+                if (Physics.SphereCast(from, probeRadius, dir, out var hit, dist - clear, mask, QueryTriggerInteraction.Ignore))
+                {
+                    position = from + dir * Mathf.Max(0.1f, hit.distance - wallPadding);
+                    return;
+                }
+            }
+            position = pivot + swung;
         }
 
         /// <summary>
@@ -264,10 +449,12 @@ namespace Lenticular
             int lower = Mathf.Clamp(Mathf.FloorToInt(_blend), 0, 1);
             float t = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(_blend - lower));
             LevelPose(lower, out var p0, out var r0);
-            if (t <= 0.0001f) { transform.SetPositionAndRotation(p0, r0); return; }
-            if (!LevelPose(lower + 1, out var p1, out var r1) && lower + 1 == 2) { transform.SetPositionAndRotation(p0, r0); return; }
+            if (t <= 0.0001f || (!LevelPose(lower + 1, out var p1, out var r1) && lower + 1 == 2)) { ApplyFreeLook(ref p0, ref r0); transform.SetPositionAndRotation(p0, r0); return; }
             float arc = Mathf.Sin(t * Mathf.PI) * swoopArc * Mathf.Abs(p1.y - p0.y);
-            transform.SetPositionAndRotation(Vector3.Lerp(p0, p1, t) + Vector3.up * arc, Quaternion.Slerp(r0, r1, t));
+            var pos = Vector3.Lerp(p0, p1, t) + Vector3.up * arc;
+            var rot = Quaternion.Slerp(r0, r1, t);
+            ApplyFreeLook(ref pos, ref rot);
+            transform.SetPositionAndRotation(pos, rot);
         }
 
         void FirstPersonView()

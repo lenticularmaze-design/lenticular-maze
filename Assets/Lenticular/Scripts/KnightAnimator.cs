@@ -48,6 +48,9 @@ namespace Lenticular
         Vector3 _hipsBase;
         float _phase;
         float _amp;
+        /// <summary>Where the walk cycle is (radians; a foot lands at pi/2 + k pi) and how much it is walking (0..1), for RunnerSounds.</summary>
+        public float GaitPhase => _phase;
+        public float GaitAmount => _amp;
 
         void Start()
         {

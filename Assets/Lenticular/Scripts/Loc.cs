@@ -233,6 +233,7 @@ namespace Lenticular
         /// </summary>
         static int StartLanguage()
         {
+            if (WebEdition.On) return 0;   // (the web edition is in English only: no language menu there)
             string saved = PlayerPrefs.GetString(PrefKey, "");
             if (saved.Length > 0)
             {

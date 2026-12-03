@@ -446,7 +446,7 @@ namespace Lenticular
                     break;
                 case Step.OpenMap:
                     Bubble(bottom, Side.Right, Loc.T("A SHIFT POINT"),
-                        Loc.F($"The way on is blocked here, but it's open in another dimension.\nPress {map} to open the full map and look."), null);
+                        Loc.F($"The way on is blocked here, but it's open in another dimension.\nHold {map} to see the full map."), null);
                     break;
                 case Step.CloseMap:
                 {
@@ -454,7 +454,7 @@ namespace Lenticular
                     var target = hud.MapRect(to);
                     Bubble(target.width > 0f ? target : new Rect(UiScale.W / 2f, UiScale.H / 2f, 0f, 0f),
                         target.center.x < UiScale.W / 2f ? Side.Right : Side.Left, Loc.T("THE FULL MAP"),
-                        Loc.F($"Every dimension at once. Your dot is in the same spot in each.\nIn {DimName(to)} the path carries on from where you stand.\nPress {map} to close the map."), null);
+                        Loc.F($"Every dimension at once. Your dot is in the same spot in each.\nIn {DimName(to)} the path carries on from where you stand.\nLet go of {map} to close it."), null);
                     break;
                 }
                 case Step.Shift:

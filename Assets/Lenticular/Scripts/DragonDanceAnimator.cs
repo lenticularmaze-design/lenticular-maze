@@ -24,6 +24,9 @@ namespace Lenticular
         CardinalMover _mover;
         RemoteRunner _remote;
         float _phase, _amp;
+        /// <summary>Where the walk cycle is (radians; a foot lands at pi/2 + k pi) and how much it is walking (0..1), for RunnerSounds.</summary>
+        public float GaitPhase => _phase;
+        public float GaitAmount => _amp;
         float[] _dancerZ;
         const float HeadZ = 0.42f, HeadY = 1.3f, BodyY = 1.12f, TailZ = -0.74f; // (all of it stays within ~1.2 m of the centre, so it never reaches a wall)
 

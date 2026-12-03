@@ -28,6 +28,8 @@ namespace Lenticular
         float _prevYaw;
         bool _hasYaw;
         float _drift, _driftVel;           // current slide angle (a damped spring, so it overshoots and catches)
+        /// <summary>How far the car is sliding sideways right now, in degrees (for the tyres' squeal in RunnerSounds).</summary>
+        public float DriftAngle => _drift;
         float _spinFront, _spinRear;
         float _amp, _launch;               // moving 0..1; burnout after pulling away
         bool _wasMoving;
@@ -94,7 +96,7 @@ namespace Lenticular
             if (!leave) ClearLoose();
             if (dt <= 0f) return;
             bool moving = _mover != null ? _mover.IsMoving : _remote == null || _remote.IsMoving;
-            float speed = _mover != null ? _mover.moveSpeed : _remote != null ? _remote.moveSpeed : 3.2f;
+            float speed = RollingParts.Speed(_mover, _remote, 3.2f);   // (the real speed, momentum included: the wheels keep up with the car)
 
             // How fast the car is turning (degrees per second), from its own heading.
             float yaw = transform.eulerAngles.y;
@@ -126,8 +128,9 @@ namespace Lenticular
             bool turning = Mathf.Abs(yawRate) > 60f;
             float burnout = Mathf.Max(turning ? 1f : 0f, _launch > 0f ? 1f : 0f);
             float roll = speed * _amp;
-            _spinFront += roll / frontRadius * Mathf.Rad2Deg * dt;
-            _spinRear += (roll + burnout * 14f) / rearRadius * Mathf.Rad2Deg * dt;
+            // (Five spokes: the wheels repeat every 72 degrees, so what's drawn never turns enough a frame to strobe: RollingParts.)
+            _spinFront += RollingParts.Step(roll / frontRadius * Mathf.Rad2Deg * dt, 72f);
+            _spinRear += RollingParts.Step((roll + burnout * 14f) / rearRadius * Mathf.Rad2Deg * dt, 72f);
             SpinWheel(wheelFL, _spinFront);
             SpinWheel(wheelFR, _spinFront);
             SpinWheel(wheelRL, _spinRear);

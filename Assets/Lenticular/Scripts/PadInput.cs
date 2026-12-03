@@ -239,6 +239,20 @@ namespace Lenticular
             }
         }
 
+        /// <summary>
+        /// The walk-hold control (RT by default) is held without the walk-forward one (the stick up): in the
+        /// whole-maze view the stick steers by the screen, but RT still just walks on the way you face.
+        /// </summary>
+        public static bool WalkHoldOnly
+        {
+            get
+            {
+                Refresh();
+                if (Pad == null || Capturing || NavActive) return false;
+                return HeldAction(PadAction.WalkHold) && !HeldAction(PadAction.WalkForward);
+            }
+        }
+
         /// <summary>Is the controller holding this action right now? (Off while the controller drives a menu.)</summary>
         public static bool Held(GameAction a)
         {

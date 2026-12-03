@@ -28,6 +28,7 @@ namespace Lenticular
         void Awake()
         {
             _file = Path.Combine(Application.persistentDataPath, "startup_freeze.txt");
+            if (!Background.Threads) { _done = true; return; }   // (in a browser there's no window to close, and no second thread)
             new Thread(Watch) { IsBackground = true, Name = "StartupGuard" }.Start();
         }
 

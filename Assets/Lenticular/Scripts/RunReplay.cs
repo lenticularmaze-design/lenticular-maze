@@ -36,6 +36,12 @@ namespace Lenticular
 
         public void Reset() { speed = Speedrun.BaseSpeed; ClearBoost(); lapsed = 0f; timedLast = false; }
 
+        /// <summary>Take another model's state (a step taken back goes back to the state before it: see CardinalMover.TryTakeBackForTurn).</summary>
+        public void CopyFrom(MomentumModel o)
+        {
+            speed = o.speed; boost = o.boost; boostPeak = o.boostPeak; boostAge = o.boostAge; boostLeft = o.boostLeft; lapsed = o.lapsed;
+        }
+
         void ClearBoost() { boost = 0f; boostPeak = 0f; boostAge = 0; boostLeft = 0; }
 
         /// <summary>
@@ -134,7 +140,7 @@ namespace Lenticular
     /// </summary>
     public class RunLog
     {
-        public enum Kind : byte { Step = 0, Shift = 1, TurnPress = 2, Reset = 3, Finish = 4, Start = 5 }   // (Start: when the official clock started)
+        public enum Kind : byte { Step = 0, Shift = 1, TurnPress = 2, Reset = 3, Finish = 4, Start = 5, Back = 6 }   // (Start: when the official clock started; Back, version 5: the step under way was taken back)
 
         public struct Ev
         {
@@ -150,10 +156,11 @@ namespace Lenticular
         /// moment it's pressed, and the step under way changes speed then. 3 (2026-11-25): the late window at a
         /// wall (Speedrun.LateWindow): a turn or shift pressed in it is marked (HeldTurn, HeldShift), and so is
         /// the step that carries on from it with its speed (FromHold). 4 (2026-11-27): a boost lasts three tiles,
-        /// fading over the last two (Speedrun.BoostTiles; it was one). Each recording keeps its own version and
-        /// is replayed by its own rule.
+        /// fading over the last two (Speedrun.BoostTiles; it was one). 5 (2026-12-02): a turn pressed before the runner
+        /// is past the tile it just crossed turns there (Back: the step under way is taken back, and the turn is timed in
+        /// that tile's late window, as at a wall). Each recording keeps its own version and is replayed by its own rule.
         /// </summary>
-        public const int Version = 4;
+        public const int Version = 5;
 
         /// <summary>Version 3 marks: in a TurnPress's b (a turn timed in the late window), in a Shift's b (a
         /// shift timed in it), in a Step's b (a step that carried on from it, keeping its speed).</summary>
@@ -286,6 +293,13 @@ namespace Lenticular
             Current.ev.Add(new RunLog.Ev { k = RunLog.Kind.Shift, t = applied, t2 = pressed, a = from, b = to | (held ? RunLog.HeldShift : 0), s = speedIfMoving });
         }
 
+        /// <summary>The step under way was taken back at t: the runner turns on the tile it had just crossed (version 5).</summary>
+        public static void TakeBack(CardinalMover m, double t)
+        {
+            if (!Ready(m)) return;
+            Current.ev.Add(new RunLog.Ev { k = RunLog.Kind.Back, t = t });
+        }
+
         public static void Reset(CardinalMover m, double t, Vector2Int cell, Cardinal facing, int dim)
         {
             if (!Ready(m)) return;
@@ -322,6 +336,9 @@ namespace Lenticular
             public int facing, dim;
             public float speed;
             public float fromSpeed;   // smooth momentum: the speed the step ramps up (or down) from (the step before's, if it chained on)
+            public StepRec before;    // the step before it (null after a fall or at the start)
+            public bool chained;      // it carried straight on from that one
+            public readonly MomentumModel modelBefore = new MomentumModel();   // the rules' state before it (a Back undoes it)
             public readonly List<Seg> segs = new List<Seg>();
 
             public Seg SegAt(double t)
@@ -438,6 +455,23 @@ namespace Lenticular
                         break;
                     }
 
+                    case RunLog.Kind.Back:
+                    {
+                        // Version 5: the step under way taken back (a turn pressed before the runner was past the tile it had
+                        // just crossed: it turns there). Only a step that carried straight on, early enough to still be on
+                        // that tile (the late window of the step before); the rules go back to their state before it.
+                        if (log.version < 5) return Fail(out why, Loc.T("a step taken back in an old recording"));
+                        if (prev == null || prev.before == null || !prev.chained || _steps.Count == 0 || _steps[_steps.Count - 1] != prev)
+                            return Fail(out why, Loc.T("a step taken back with none to take back"));
+                        if (!InLateWindow(prev.before, e.t)) return Fail(out why, Loc.T("a step taken back too late"));
+                        model.CopyFrom(prev.modelBefore);
+                        _steps.RemoveAt(_steps.Count - 1);
+                        cell = prev.from; facing = prev.before.facing;
+                        prev = prev.before;
+                        turnJudged = false; heldTimed = false;
+                        break;
+                    }
+
                     case RunLog.Kind.Reset:
                         cell = RunLog.Unpack(e.a); facing = e.b & 0xF; prev = null; heldTimed = false;
                         if ((e.b >> 4) != dim) { dim = e.b >> 4; _dims.Add((e.t, dim)); }
@@ -502,6 +536,7 @@ namespace Lenticular
                             chained = true;
                         }
                         int turn = prev == null ? 0 : ((f - prev.facing + 4) % 4) switch { 0 => 0, 2 => 2, _ => 1 };
+                        var modelBefore = new MomentumModel(); modelBefore.CopyFrom(model);
                         float off = 0f; bool early = false;
                         if (turn != 0 && !double.IsNaN(turnPressAt)) off = OffsetAt(prev, turnPressAt, out early);
                         float v = model.Step(chained, turn, off, early, turnJudged);
@@ -511,6 +546,7 @@ namespace Lenticular
                         var st = new StepRec { start = e.t, end = e.t + dur, from = from, to = from + ((Cardinal)f).Step(), facing = f, dim = dim, speed = v,
                                                fromSpeed = fromHold ? heldSpeed : chained && prev != null && prev.segs.Count > 0 ? prev.segs[prev.segs.Count - 1].speed : v };
                         heldTimed = false;
+                        st.before = prev; st.chained = chained; st.modelBefore.CopyFrom(modelBefore);
                         st.segs.Add(new Seg { t = e.t, p = 0f, dur = dur, speed = v, boost = model.boost });
                         NoteTiming(model, turnPressAt, e.t);   // (a turn's timing was made at its press)
                         _steps.Add(st);
@@ -584,8 +620,28 @@ namespace Lenticular
             if (last == null) return;
             facing = last.facing;
             float p = Mathf.Clamp01(last.ProgressAt(t));
-            p = Speedrun.StepEase(p, last.fromSpeed, last.SegAt(t).speed);   // (smooth momentum, as in play)
-            cellPos = Vector2.Lerp(last.from, last.to, p);
+            cellPos = Vector2.Lerp(last.from, last.to, DrawnProgress(last, t, p));
+        }
+
+        /// <summary>
+        /// Where the runner is drawn along its step (0..1) at progress <paramref name="p"/>: smooth momentum, as in play,
+        /// with the same smoothing of a speed change partway through the step (CardinalMover.ChangeStepSpeed): the jump the
+        /// new speed's curve would make is kept and faded out over the rest of the step.
+        /// </summary>
+        static float DrawnProgress(StepRec s, double t, float p)
+        {
+            float fix = 0f, fixFrom = 1f;
+            int seg = 0;
+            for (int k = 1; k < s.segs.Count && s.segs[k].t <= t; k++)
+            {
+                float u0 = Mathf.Clamp01(s.segs[k].p);
+                float before = Speedrun.StepEase(u0, s.fromSpeed, s.segs[k - 1].speed) + (fixFrom < 1f ? fix * Mathf.Clamp01((1f - u0) / (1f - fixFrom)) : 0f);
+                float after = Speedrun.StepEase(u0, s.fromSpeed, s.segs[k].speed);
+                if (u0 < 0.999f) { fix = before - after; fixFrom = u0; }
+                seg = k;
+            }
+            float drawn = Speedrun.StepEase(p, s.fromSpeed, s.segs[seg].speed);
+            return fixFrom < 1f ? drawn + fix * Mathf.Clamp01((1f - p) / (1f - fixFrom)) : drawn;
         }
 
         /// <summary>Is the runner mid-step at that moment (for the ghost's walk)?</summary>

@@ -31,6 +31,9 @@ namespace Lenticular
         CardinalMover _mover;
         RemoteRunner _remote;
         float _phase, _amp;
+        /// <summary>Where the walk cycle is (radians; a foot lands at pi/2 + k pi) and how much it is walking (0..1), for RunnerSounds.</summary>
+        public float GaitPhase => _phase;
+        public float GaitAmount => _amp;
 
         // Raising the sword to the crowd.
         float _nextSalute, _saluteStart, _saluteHold;
@@ -83,8 +86,10 @@ namespace Lenticular
             // Legs: a driving run; standing, legs a little apart, the knees soft (as built). (Angles + back: the hip
             // swings the leg back, the knee bends the shin back.)
             float hipLX = -2f * stand - s * 40f * amp, hipRX = -2f * stand + s * 40f * amp;
-            float kneeLX = 4f * stand + (8f + Mathf.Max(0f, c) * 80f + Mathf.Max(0f, -c) * 22f) * amp;
-            float kneeRX = 4f * stand + (8f + Mathf.Max(0f, -c) * 80f + Mathf.Max(0f, c) * 22f) * amp;
+            // (SoftPos, not Max: the knee's bend changed rate in a corner twice a stride, flicking his feet and the red cloth
+            // between his legs; the owner saw it as a stutter, 2026-12-02.)
+            float kneeLX = 4f * stand + (8f + SoftPos(c) * 80f + SoftPos(-c) * 22f) * amp;
+            float kneeRX = 4f * stand + (8f + SoftPos(-c) * 80f + SoftPos(c) * 22f) * amp;
             hipL.localRotation = Quaternion.Euler(hipLX, 0f, -3f * stand - amp);
             hipR.localRotation = Quaternion.Euler(hipRX, 0f, 3f * stand + amp);
             kneeL.localRotation = Quaternion.Euler(kneeLX, 0f, 0f);
@@ -135,6 +140,13 @@ namespace Lenticular
             float shin = hip + knee;
             float lift = Mathf.Min(0.75f, 0.45f * Smooth(0f, 40f, hip) + 0.6f * Smooth(25f, 88f, knee));
             return Mathf.Lerp(built - shin, 12f, lift);
+        }
+
+        /// <summary>Like Max(0, x), with the corner at 0 rounded off over -0.2..0.2 (so a joint driven by it never changes rate in a jerk).</summary>
+        static float SoftPos(float x)
+        {
+            const float k = 0.2f;
+            return x >= k ? x : x <= -k ? 0f : (x + k) * (x + k) / (4f * k);
         }
 
         static float Smooth(float from, float to, float x)

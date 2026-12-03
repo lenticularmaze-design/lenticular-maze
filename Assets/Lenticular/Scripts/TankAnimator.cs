@@ -54,7 +54,7 @@ namespace Lenticular
             if (dt <= 0f) return;
             bool preview = _mover == null && _remote == null;
             bool moving = _mover != null ? _mover.IsMoving : _remote != null && _remote.IsMoving;
-            float speed = _mover != null ? _mover.moveSpeed : _remote != null ? _remote.moveSpeed : 3f;
+            float speed = RollingParts.Speed(_mover, _remote, 3f);   // (the real speed, momentum included)
 
             // How fast the hull is turning, from its heading (degrees per second; + = clockwise from above).
             float yaw = transform.eulerAngles.y;
@@ -74,9 +74,12 @@ namespace Lenticular
             float vl = v + spin, vr = v - spin;
 
             // Treads: the links slide round; road wheels roll.
-            _treadL += vl * dt; _treadR += vr * dt;
-            _wheelL += vl / wheelRadius * Mathf.Rad2Deg * dt;
-            _wheelR += vr / wheelRadius * Mathf.Rad2Deg * dt;
+            // (What's drawn never slides more than a third of a bar, or turns a road wheel more than a third of a sixth, in
+            // a frame: past that the eye can't follow it and it strobes. RollingParts.)
+            float bar = runLength / Mathf.Max(1f, treadTiling);
+            _treadL += RollingParts.Step(vl * dt, bar); _treadR += RollingParts.Step(vr * dt, bar);
+            _wheelL += RollingParts.Step(vl / wheelRadius * Mathf.Rad2Deg * dt, 60f);
+            _wheelR += RollingParts.Step(vr / wheelRadius * Mathf.Rad2Deg * dt, 60f);
             // Relative to the hull, the top run carries forward and the ground run back, as the track loops round.
             float perMetre = treadTiling / runLength;
             if (topL != null) topL.SetTextureOffset("_BaseMap", new Vector2(_treadL * perMetre, 0f));

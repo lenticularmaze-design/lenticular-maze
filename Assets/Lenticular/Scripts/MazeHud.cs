@@ -33,13 +33,10 @@ namespace Lenticular
         Texture2D _circle;
         GUIStyle _title, _small, _letter, _heading, _bigTitle, _bigLabel;
         bool _fullMap;
+        bool _mapKeyWas, _mapByKey; // the map key's state last frame, and whether holding it opened the map
 
         public bool FullMapOpen => _fullMap;
 
-        static MazeHud s_mapOwner;
-        /// <summary>Is a full-screen map open? Walking, turning and shifting wait while it is.</summary>
-        public static bool FullMapBlocksMovement => s_mapOwner != null && s_mapOwner._fullMap && s_mapOwner.isActiveAndEnabled
-            && !MultiplayerSession.TrailsAutoRun; // (Trails: you never stop running, so you can steer and shift with the map up)
 
         /// <summary>Is the full map drawn right now (it isn't while paused in Challenge rules)?</summary>
         public bool FullMapShowing => _fullMap && !PausedHidden;
@@ -118,7 +115,22 @@ namespace Lenticular
 
         void Update()
         {
-            if (KeyBindings.WasPressed(GameAction.Map) && !TitleScreen.Blocking && Tutorial.MapKeyAllowed) ToggleFullMap();
+            UpdateGoalArrow();
+            // The full map is up while its key is held and goes when it's let go (the owner's design, 2026-12-02).
+            // (Space on a solved maze is a new maze, not the map: see TitleScreenNewMaze.)
+            bool held = KeyBindings.IsHeld(GameAction.Map) && !TitleScreen.Blocking && Tutorial.MapKeyAllowed;
+            bool space = UnityEngine.InputSystem.Keyboard.current != null && UnityEngine.InputSystem.Keyboard.current.spaceKey.isPressed;
+            if (held && !_mapKeyWas && !_fullMap && !(TitleScreen.SpaceMeansNewMaze && space))
+            {
+                ToggleFullMap();
+                _mapByKey = _fullMap;
+            }
+            if (!held && _mapKeyWas && _mapByKey)
+            {
+                if (_fullMap) ToggleFullMap();
+                _mapByKey = false;
+            }
+            _mapKeyWas = held;
         }
 
         /// <summary>
@@ -130,7 +142,6 @@ namespace Lenticular
             // Online races: the full map can't be opened until GO (no studying it during the countdown).
             if (!_fullMap && MapLockedUntilGo) return;
             _fullMap = !_fullMap;
-            s_mapOwner = this;
             if (_fullMap && MapHidden) goal.StartClock();
         }
 
@@ -162,14 +173,17 @@ namespace Lenticular
         Texture2D _arrow;
 
         /// <summary>A solid arrowhead centred on <paramref name="centre"/>, pointing along the player's heading.</summary>
-        void DrawArrow(Vector2 centre, float size, float yawDegrees, Color c)
+        void DrawArrow(Vector2 centre, float size, float yawDegrees, Color c) => DrawArrow(centre, size, size, yawDegrees, c);
+
+        /// <summary>The arrowhead <paramref name="width"/> across and <paramref name="length"/> tip to back, turned to the yaw.</summary>
+        void DrawArrow(Vector2 centre, float width, float length, float yawDegrees, Color c)
         {
             if (_arrow == null) _arrow = BuildArrow(64);
             var oldMatrix = GUI.matrix;
             var oldColour = GUI.color;
             UiScale.RotateAround(yawDegrees, centre); // yaw 0 = north = up on the map
             GUI.color = c;
-            GUI.DrawTexture(new Rect(centre.x - size / 2f, centre.y - size / 2f, size, size), _arrow);
+            GUI.DrawTexture(new Rect(centre.x - width / 2f, centre.y - length / 2f, width, length), _arrow);
             GUI.color = oldColour;
             GUI.matrix = oldMatrix;
         }
@@ -277,14 +291,26 @@ namespace Lenticular
             // Hardcore rules: only each maze's outline is shown (no inner walls; holes still show).
             bool outlineOnly = goal != null && goal.world != null && goal.world.HardcoreRules;
 
-            // Holes (Master): black squares, so you can plan around them (in every mode).
+            // Holes (Master): black squares with a red X, so you can plan around them at a glance (in every mode).
+            // (The X since 2026-12-02: the owner found plain black holes hard to spot on the mini map.)
             if (m.HasHoles)
             {
+                var red = new Color(0.95f, 0.16f, 0.12f, 1f);
                 for (int hy = 0; hy < m.size; hy++)
                 for (int hx = 0; hx < m.size; hx++)
                 {
                     var h = new Vector2Int(hx, hy);
-                    if (m.IsHole(h)) Cell(h, new Color(0f, 0f, 0f, 1f));
+                    if (!m.IsHole(h)) continue;
+                    Cell(h, new Color(0f, 0f, 0f, 1f));
+                    // The X: both diagonals of the cell's inside (a pixel's gap from the walls once there's room).
+                    int x0 = edge[h.x] + 1, y0 = edge[h.y] + 1;
+                    int n = Mathf.Min(edge[h.x + 1] - x0, edge[h.y + 1] - y0);
+                    int inset = n >= 6 ? 1 : 0, s = n - 2 * inset;
+                    float half = s >= 12 ? 1.1f : 0.6f;          // (two pixels thick on big cells)
+                    for (int j = 0; j < s; j++)
+                    for (int i = 0; i < s; i++)
+                        if (Mathf.Min(Mathf.Abs(i - j), Mathf.Abs(i + j - (s - 1))) <= half)
+                            px[(y0 + inset + j) * w + x0 + inset + i] = red;
                 }
             }
             // (Start, goal and key are drawn over the map at screen size: see DrawMarkers.)
@@ -392,7 +418,7 @@ namespace Lenticular
                 TextFit.Label(new Rect(back.x + 2, back.yMax + 6, back.width, 64),
                     PausedHidden && !MapHidden ? Loc.T("Map hidden while paused.")
                     : MapLockedUntilGo ? Loc.T("Map hidden until GO.")
-                    : Loc.F($"Map hidden until the clock starts.  {KeyBindings.Hint(GameAction.Map)}: open the map (starts the clock)"), _small);
+                    : Loc.F($"Map hidden until the clock starts.  Hold {KeyBindings.Hint(GameAction.Map)} to see the map (starts the clock)"), _small);
             }
             else
             {
@@ -428,7 +454,7 @@ namespace Lenticular
             }
             _bigLabel.normal.textColor = Color.white;
             TextFit.Label(new Rect(0, UiScale.H - 46, UiScale.W, 30),
-                MapLegend() + Loc.T("White dot = you (same spot in every dimension)") + LegendGap + Loc.F($"{KeyBindings.Hint(GameAction.Map)} to close"), _bigLabel);
+                MapLegend() + Loc.T("White dot = you (same spot in every dimension)") + LegendGap + Loc.F($"Let go of {KeyBindings.Hint(GameAction.Map)} to close"), _bigLabel);
         }
 
         // Between the legend's entries. (Kept out of the translated text: each entry is its own, with no spaces at its ends to lose.)
@@ -454,7 +480,8 @@ namespace Lenticular
                     : Loc.T("Gold = your next thread") + LegendGap + Loc.T("Orange = threads you dropped") + LegendGap;
                 if (m.IsPropHunt) return Loc.T("Nobody shows on the maps: hunt and hide by sight") + LegendGap;
             }
-            return Loc.T("Green = start") + LegendGap + Loc.T("Gold = goal") + (goal != null && goal.locked && !goal.HasKey ? LegendGap + Loc.T("Key = the key") : "") + LegendGap;
+            return Loc.T("Green = start") + LegendGap + Loc.T("Gold = goal") + (goal != null && goal.locked && !goal.HasKey ? LegendGap + Loc.T("Key = the key") : "")
+                + (universes != null && universes.CurrentUniverse != null && universes.CurrentUniverse.maze != null && universes.CurrentUniverse.maze.HasHoles ? LegendGap + Loc.T("Red X = hole") : "") + LegendGap;
         }
 
         // ---- The runner the maps and the compass show: yours, or in the replay viewer the run being watched ----
@@ -541,12 +568,13 @@ namespace Lenticular
                 if (!watching) DrawCircle(new Rect(p.x - dot / 2, p.y - dot / 2, dot, dot), current ? Color.white : new Color(1f, 1f, 1f, 0.6f));
                 if (current && !watching)
                 {
-                    // Red arrow just past the edge of your cell, so it sits over the wall line and onto the
-                    // next tile: a wall drawn under it means you can't go that way.
+                    // White arrow (like your dot) just past the edge of your cell, so it sits over the wall line
+                    // and onto the next tile: a wall drawn under it means you can't go that way. (Larger and white
+                    // since 2026-12-02: a new player found the small red one hard to see.)
                     float cellPx = r.width / size;
-                    float arrow = Mathf.Max(8f, cellPx * 0.55f);
-                    var at = p + facing * (cellPx * 0.72f);
-                    DrawArrow(at, arrow, ShownYaw, new Color(1f, 0.15f, 0.12f));
+                    float arrow = Mathf.Max(12f, cellPx * 0.8f);
+                    var at = p + facing * (cellPx * 0.62f); // (0.8 left too big a gap from the dot: the owner, 2026-12-02)
+                    DrawArrow(at, arrow, ShownYaw, Color.white);
                 }
 
                 // Online race: each opponent is a dot in their colour, only on the map of the dimension they're in.
@@ -956,7 +984,82 @@ namespace Lenticular
             GUI.DrawTexture(new Rect(circle.center.x - letter / 2f, circle.center.y - letter / 2f, letter, letter), HeadingLetter(ShownFacing));
             GUI.color = old;
 
+            if (_goalArrowShown)
+            {
+                // The goal arrow: round the inside of the circle, its tip just inside the edge (see UpdateGoalArrow).
+                // Wide and short (26 x 15), so its back stays clear of the letter in the middle at every angle.
+                const float width = 26f, length = 15f;
+                float a = _goalArrowAngle * Mathf.Deg2Rad;
+                var dir = new Vector2(Mathf.Sin(a), -Mathf.Cos(a)); // (0 = up, clockwise; screen y runs down)
+                float tipAt = diameter / 2f - 3f;
+                DrawArrow(circle.center + dir * (tipAt - length * 0.475f), width, length, _goalArrowAngle, GoalArrowColor);
+            }
+
             DrawShiftWarning(circle);
+            if (ThirdPersonCamera.HomeHintShowing) DrawHomeHint(circle);
+        }
+
+        // ---- The goal arrow in the compass (the owner's design, 2026-12-02) ----
+        // A red arrow runs round the inside of the compass circle, pointing the way to the goal as seen from the
+        // camera: up is the way the camera faces, so it follows free look and the whole-maze view as well as the
+        // runner's turns. It glides there (eased), never jumps.
+
+        static readonly Color GoalArrowColor = new Color(1f, 0.18f, 0.14f);
+        const float GoalArrowEase = 0.12f; // seconds (roughly) it takes to catch up
+        float _goalArrowAngle, _goalArrowVel;
+        bool _goalArrowShown;
+
+        void UpdateGoalArrow()
+        {
+            bool was = _goalArrowShown;
+            _goalArrowShown = false;
+            var cam = Camera.main;
+            if (goal == null || cam == null || universes == null || goal.Solved || MapHidden) return;
+            if (goal.noGoal && !MultiplayerSession.HeistGoalShown) return; // (arcade modes without a goal; Key Heist once it's open)
+            var maze = universes.CurrentUniverse.maze;
+            if (maze == null) return;
+            var fig = ReplayFigure;
+            Vector3 from = fig != null ? fig.position : mover != null ? mover.transform.position : cam.transform.position;
+            Vector3 toGoal = maze.CellCenter(goal.endCell) - from;
+            toGoal.y = 0f;
+            Vector3 look = cam.transform.forward;
+            look.y = 0f;
+            if (look.sqrMagnitude < 1e-6f) look = cam.transform.up; // (looking straight down: the top of the screen)
+            look.y = 0f;
+            if (toGoal.sqrMagnitude < 0.25f || look.sqrMagnitude < 1e-6f) return; // (standing on it)
+            float target = Vector3.SignedAngle(look, toGoal, Vector3.up); // (+ = to the right, clockwise)
+            _goalArrowAngle = was
+                ? Mathf.SmoothDampAngle(_goalArrowAngle, target, ref _goalArrowVel, GoalArrowEase, Mathf.Infinity, Time.unscaledDeltaTime)
+                : target;
+            if (!was) _goalArrowVel = 0f;
+            _goalArrowShown = true;
+        }
+
+        /// <summary>
+        /// Beside the compass while the mouse has swung the camera off its standard view: a little mouse with its left
+        /// button flashing and "Home camera" (the owner's design, 2026-12-02). A left click brings the view home now.
+        /// </summary>
+        GUIStyle _homeHintText;
+
+        void DrawHomeHint(Rect compass)
+        {
+            var box = new Rect(compass.xMax + 12f, compass.center.y - 30f, 0f, 60f);
+            var label = Loc.T("Home camera");
+            float textW = Mathf.Ceil(_small.CalcSize(new GUIContent(label)).x);
+            box.width = 14f + 30f + 10f + textW + 16f;
+            UiLook.Panel(box, new Color(0f, 0f, 0f, 0.65f));
+
+            // The mouse: a rounded body, the two buttons split down the middle, the left one flashing gold.
+            var body = new Rect(box.x + 14f, box.y + 8f, 30f, 44f);
+            UiLook.Chip(body, new Color(0.92f, 0.92f, 0.95f), 14f);
+            bool on = Mathf.Repeat(Time.unscaledTime, 0.9f) < 0.5f;
+            var left = new Rect(body.x + 3f, body.y + 3f, body.width / 2f - 4f, body.height * 0.42f - 3f);
+            UiLook.Chip(left, on ? new Color(1f, 0.78f, 0.2f) : new Color(0.62f, 0.62f, 0.68f), 6f);
+            Fill(new Rect(body.center.x - 1f, body.y + 2f, 2f, body.height * 0.42f - 1f), new Color(0.25f, 0.25f, 0.3f));
+            Fill(new Rect(body.x + 2f, body.y + body.height * 0.42f, body.width - 4f, 2f), new Color(0.25f, 0.25f, 0.3f));
+
+            _homeHintText ??= new GUIStyle(_small) { alignment = TextAnchor.MiddleLeft };
+            TextFit.Label(new Rect(body.xMax + 10f, box.y, textW + 8f, box.height), label, _homeHintText);
         }
 
         /// <summary>Online races: under the compass, how many shifts are left once you're within 10 of the limit.</summary>

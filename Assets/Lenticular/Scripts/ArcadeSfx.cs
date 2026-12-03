@@ -35,6 +35,7 @@ namespace Lenticular
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void MakeAhead()
         {
+            if (!Background.Threads) return;   // (in a browser: each sound is made the first time it plays, see Clip)
             int run;
             lock (s_lock) run = s_run;
             var thread = new Thread(() =>

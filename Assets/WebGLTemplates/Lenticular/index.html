@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en-us">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+    <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, user-scalable=no">
+    <title>{{{ PRODUCT_NAME }}}</title>
+    <style>
+      /* The game fills its frame, whatever size the page gives it (itch.io's embed, or fullscreen). */
+      html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0b0b14; }
+      #unity-canvas { display: block; width: 100%; height: 100%; background: #0b0b14; outline: none; }
+      #loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+                 color: #f3ead8; font: 600 20px/1.4 "Segoe UI", Helvetica, Arial, sans-serif; letter-spacing: 0.08em; }
+      #loading .title { font-size: 44px; font-weight: 800; letter-spacing: 0.06em; margin-bottom: 18px; }
+      #loading .bar { width: min(420px, 70vw); height: 10px; border-radius: 5px; background: #24224a; overflow: hidden; }
+      #loading .fill { width: 0%; height: 100%; border-radius: 5px; background: linear-gradient(90deg, #ffcf4a, #f3a51d); transition: width 0.2s; }
+      #loading .note { margin-top: 14px; font-size: 15px; font-weight: 400; color: #a9a6c8; }
+    </style>
+  </head>
+  <body>
+    <canvas id="unity-canvas" tabindex="-1" oncontextmenu="return false;"></canvas>
+    <div id="loading">
+      <div class="title">LENTICULAR</div>
+      <div class="bar"><div class="fill" id="fill"></div></div>
+      <div class="note" id="note">Loading…</div>
+    </div>
+    <script src="Build/{{{ LOADER_FILENAME }}}"></script>
+    <script>
+      var canvas = document.querySelector("#unity-canvas");
+      var loading = document.querySelector("#loading");
+      var fill = document.querySelector("#fill");
+      // (Keys and clicks go to the game once it's clicked into: the page never scrolls under it.)
+      canvas.addEventListener("pointerdown", function () { canvas.focus(); });
+      createUnityInstance(canvas, {
+        arguments: [],
+#if PROGRESSIVE_ASSET_LOADING
+        primaryDataUrls: {{{ JSON.stringify(PRIMARY_DATA_FILES) }}},
+        secondaryDataUrls: {{{ JSON.stringify(SECONDARY_DATA_FILES) }}},
+#else
+        dataUrl: "Build/{{{ DATA_FILENAME }}}",
+#endif
+        frameworkUrl: "Build/{{{ FRAMEWORK_FILENAME }}}",
+#if USE_WASM
+        codeUrl: "Build/{{{ CODE_FILENAME }}}",
+#endif
+#if SYMBOLS_FILENAME
+        symbolsUrl: "Build/{{{ SYMBOLS_FILENAME }}}",
+#endif
+        streamingAssetsUrl: "StreamingAssets",
+        companyName: {{{ JSON.stringify(COMPANY_NAME) }}},
+        productName: {{{ JSON.stringify(PRODUCT_NAME) }}},
+        productVersion: {{{ JSON.stringify(PRODUCT_VERSION) }}},
+      }, function (progress) {
+        fill.style.width = Math.round(progress * 100) + "%";
+      }).then(function (instance) {
+        loading.style.display = "none";
+        canvas.focus();
+      }).catch(function (message) {
+        document.querySelector("#note").textContent = "Couldn't start: " + message;
+      });
+    </script>
+  </body>
+</html>

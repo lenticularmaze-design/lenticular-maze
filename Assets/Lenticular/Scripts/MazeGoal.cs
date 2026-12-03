@@ -59,7 +59,8 @@ namespace Lenticular
         bool _falling;
         float _lastShiftAt = -10f; // when the last dimension shift happened (Houdini)
         bool _shiftedStill;        // ...and whether it was made standing still
-        GUIStyle _big, _body, _statLabel, _statValue, _verdict;
+        GUIStyle _big, _body, _statLabel, _statValue, _verdict, _button, _heroButton, _keyCaption;
+        TitleScreen _title;
 
         // Run timer and counters, kept scrambled in memory (anticheat: see GuardedFloat).
         readonly GuardedFloat _elapsed = new GuardedFloat();
@@ -340,6 +341,7 @@ namespace Lenticular
             if (!RunVerified) Debug.Log($"[Lenticular] Unverified run ({time:0.000} s, {Shifts} shifts): {UnverifiedReason}");
             NewBest = false;
             PreviousBest = null;
+            if (WebEdition.On) return;   // (the web: nothing about a run is kept: no records, stats or titles)
             if (!inPlay || Tutorial.Active) return; // (the tutorial maze isn't a record)
             if (MultiplayerSession.InArcade) return; // (Multiplayer Arcade: just for fun, nothing is recorded)
             // SPEEDRUN PROTOTYPE: speedruns keep their own best per seed, never the normal records, titles or stats.
@@ -461,7 +463,9 @@ namespace Lenticular
         /// <summary>This run's solo score so far: the time plus the solo penalty for each shift over the fewest.</summary>
         public float SoloScore => world != null ? MatchSettings.SoloScore(Elapsed, Shifts, minShifts, world.CurrentDifficulty) : Elapsed;
 
-        void OnGUI()
+        void OnGUI() => PadNav.Run(this, DrawGui); // (the solved panel's buttons work with a controller too)
+
+        void DrawGui()
         {
             UiScale.Begin();
             if (TitleScreen.IsOpen || MazeHud.HiddenForCapture) return;
@@ -472,6 +476,7 @@ namespace Lenticular
 
             if (!Solved || MultiplayerSession.InMatch || Tutorial.HidesSolvedPanel) return;
             if (world != null && world.hud != null && world.hud.FullMapShowing) return; // (nothing over the full map) // online races and the tutorial show their own
+            if (TitleScreen.Paused || (world != null && world.MenuOpen)) return; // (the leave check or the New Maze window is up instead)
 
             const float PanelW = 740f; // (wide enough for the longest score line: time + extra shifts = score)
             // The anticheat verdict can list several reasons: the panel grows with it, so it's never cut off.
@@ -480,7 +485,8 @@ namespace Lenticular
             var verdict = new GUIContent(RunVerified ? Loc.T("VERIFIED RUN")
                 : challengeRun ? Loc.F($"UNVERIFIED RUN, not counted: {UnverifiedReason}") : Loc.F($"UNVERIFIED RUN, not saved as a record: {UnverifiedReason}"));
             float verdictH = Mathf.Max(50f, TextFit.Ready(_verdict).CalcHeight(verdict, PanelW - 32f) + 6f);
-            float panelH = 330f + (verdictH - 50f);
+            if (WebEdition.On) verdictH = -40f;   // (the web: runs aren't checked or kept, so no verdict or best line: the buttons move up into their room)
+            float panelH = 390f + (verdictH - 50f);
             var panel = new Rect((UiScale.W - PanelW) / 2f, (UiScale.H - panelH) / 2f, PanelW, panelH);
             UiLook.Window(panel, new Color(0f, 0f, 0f, 0.9f));
             TextFit.Label(new Rect(panel.x, panel.y + 20, panel.width, 60), Loc.T("MAZE SOLVED"), _big);
@@ -505,6 +511,7 @@ namespace Lenticular
                     ? (Speedrun.Active ? Loc.F($"Training best {TimeFormat.Thousandths(PreviousBest.Score(minShifts))}") : Loc.F($"Personal best {TimeFormat.Thousandths(PreviousBest.Score(minShifts))}"))
                 : "";
             if (RecordBook.TamperedOnLoad && !challengeRun) best = Loc.T("The records file had been edited, so records were reset.");
+            if (WebEdition.On) best = "";
             if (best.Length > 0)
             {
                 _body.normal.textColor = NewBest || challengeRun ? new Color(1f, 0.86f, 0.3f) : Color.white;
@@ -513,14 +520,56 @@ namespace Lenticular
 
             // Anticheat verdict.
             _verdict.normal.textColor = RunVerified ? new Color(0.45f, 1f, 0.55f) : new Color(1f, 0.5f, 0.4f);
-            TextFit.Label(new Rect(panel.x + 16, panel.y + 220, panel.width - 32, verdictH), verdict, _verdict);
+            if (!WebEdition.On)             TextFit.Label(new Rect(panel.x + 16, panel.y + 220, panel.width - 32, verdictH), verdict, _verdict);
             _body.normal.textColor = Color.white;
+            _button = new GUIStyle(GUI.skin.button) { fontSize = 22, fontStyle = FontStyle.Bold };
+            _heroButton = UiLook.Hero(new GUIStyle(_button));
+            _keyCaption = new GUIStyle(GUI.skin.label) { fontSize = 16, alignment = TextAnchor.MiddleCenter };
+            _keyCaption.normal.textColor = new Color(0.7f, 0.7f, 0.76f);
 
-            TextFit.Label(new Rect(panel.x, panel.y + 226 + verdictH, panel.width, 30),
-                challengeRun ? Loc.F($"{KeyBindings.Hint(GameAction.TitleScreen)} for the menu  ·  Home goes back to the challenges")
-                : world != null && world.ChallengeRules
-                    ? Loc.F($"{KeyBindings.Hint(GameAction.NewMaze)} for a new maze  ·  {KeyBindings.Hint(GameAction.TitleScreen)} for the menu")
-                    : Loc.F($"{KeyBindings.Hint(GameAction.Restart)} to replay this maze  ·  {KeyBindings.Hint(GameAction.NewMaze)} for a new maze"), _body);
+            DrawSolvedButtons(panel, panel.y + 232f + verdictH, challengeRun);
+        }
+
+        /// <summary>
+        /// What next, as buttons (the owner's design, 2026-12-02: a controller moves between them and A presses one).
+        /// The keys still work, and each button shows its key under it: R play again, Space a new maze with the
+        /// same settings, N the New Maze window, Esc home. A Daily or Monthly run only goes back to the challenges.
+        /// </summary>
+        void DrawSolvedButtons(Rect panel, float y, bool challengeRun)
+        {
+            if (_title == null) _title = FindAnyObjectByType<TitleScreen>();
+            if (_title == null) return;
+            bool challengeRules = world != null && world.ChallengeRules;
+            var labels = new System.Collections.Generic.List<string>();
+            var keys = new System.Collections.Generic.List<string>();
+            var acts = new System.Collections.Generic.List<System.Action>();
+            int newMaze = -1;
+            void Add(string label, string key, System.Action act) { labels.Add(label); keys.Add(key); acts.Add(act); }
+            if (challengeRun) Add(Loc.T("CHALLENGES"), KeyBindings.Hint(GameAction.TitleScreen), _title.GoHome);
+            else
+            {
+                if (!challengeRules) Add(Loc.T("PLAY AGAIN"), KeyBindings.Hint(GameAction.Restart), () => Restart());
+                newMaze = labels.Count;
+                Add(Loc.T("NEW MAZE"), Loc.T("Space"), _title.NewMazeSameSettings);
+                Add(Loc.T("CHANGE SETTINGS"), KeyBindings.Hint(GameAction.NewMaze), () => world.SetMenu(true));
+                if (challengeRules) Add(Loc.T("HOME"), KeyBindings.Hint(GameAction.TitleScreen), _title.GoHome);
+            }
+            PadNav.BeginLayer(); // (a layer, so the controller drives these buttons while the panel is up)
+            const float bw = 216f, bh = 58f, gap = 16f;
+            float x = panel.center.x - (labels.Count * bw + (labels.Count - 1) * gap) / 2f;
+            int hero = challengeRun ? 0 : challengeRules ? 0 : 1; // (NEW MAZE is the main one; CHALLENGES when it's alone)
+            bool pad = PadInput.UsingGamepad;
+            for (int i = 0; i < labels.Count; i++)
+            {
+                var r = new Rect(x + i * (bw + gap), y, bw, bh);
+                bool was = GUI.enabled;
+                if (i == newMaze && !Demo.MazeAllowed) GUI.enabled = false; // (the demo: today's new mazes are used up)
+                bool pressed = PadNav.Button(r, labels[i], i == hero ? _heroButton : _button);
+                GUI.enabled = was;
+                if (pressed) { acts[i](); break; }
+                // The key under each button (keyboard only: a controller presses the button itself).
+                if (!pad && keys[i].Length > 0) TextFit.Label(new Rect(r.x, r.yMax + 2f, r.width, 24f), keys[i], _keyCaption);
+            }
         }
 
         /// <summary>Top-right panel: time, shifts, minimum shifts, size (and shape), dimensions, difficulty and seed.</summary>

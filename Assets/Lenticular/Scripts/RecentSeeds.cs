@@ -43,6 +43,7 @@ namespace Lenticular
 
         static void Load()
         {
+            if (WebEdition.On) { if (_data == null) _data = new FileData(); return; }   // (the web: the list lives only while the page is open)
             string path = FilePath;
             if (_data != null && _loadedFrom == path) return; // (a different save account: its own list)
             _loadedFrom = path;
@@ -54,6 +55,7 @@ namespace Lenticular
 
         static void Save()
         {
+            if (WebEdition.On) return;   // (the web: nothing saved, the list goes when the page is refreshed)
             try { File.WriteAllText(FilePath, JsonUtility.ToJson(_data)); }
             catch (Exception e) { Debug.LogWarning("[Lenticular] Couldn't save recent seeds: " + e.Message); }
         }

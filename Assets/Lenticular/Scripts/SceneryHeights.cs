@@ -298,7 +298,7 @@ namespace Lenticular
             // (The dimension on show is made at once, as the maze loads: its fliers and runners must never pass through
             // anything, even for a moment. The others, out of sight, are made in the background.)
             if (now) { work(); g.holding = false; g.data.Dispose(); }
-            else { g.task = System.Threading.Tasks.Task.Run(work); s_holding.Add(g); }
+            else { g.task = Background.Run(work); s_holding.Add(g); }
             return g;
         }
 

@@ -106,6 +106,7 @@ namespace Lenticular
         float[] _tether;   // how far each point may be from the top of its column (the cloth's length down to it)
         bool _simStarted, _given;
         Vector3 _lastPivot;
+        Vector3 _lastRoot; bool _rootSeen;   // the runner's own place last frame (the cloth is carried with it: see SimulateSteps)
         float _avgDt, _lastH;   // (the frame time smoothed; the length of the last step taken)
         Vector3[] _capA, _capB;
         float[] _capR;
@@ -329,6 +330,7 @@ namespace Lenticular
             _lastPivot = transform.position;
             _simStarted = true;
             _lastH = 0f;
+            _rootSeen = false;
         }
 
         // (HitchTest: the time all cloths' steps took this frame, and how many steps, counted only while TestTiming is on)
@@ -349,6 +351,29 @@ namespace Lenticular
             // The first frame, or a jump (a restart, a new maze, a respawn): start again, hanging still.
             if (!_simStarted || (transform.position - _lastPivot).sqrMagnitude > 2.25f) StartCloth();
             _lastPivot = transform.position;
+
+            // Carried with the runner (2026-12-02: the owner saw capes, jacket tails and the fairy's skirt make the view
+            // stutter, worse the faster they ran). Simulated purely in the world, the cloth had to be dragged along by its
+            // constraints: at 8 m/s the top moves 13 cm a frame, the free points chased it in two small steps, stretching
+            // and snapping back (spikes of over 10 cm in a point's motion from one frame to the next, at a steady 60 fps), and
+            // the leg colliders and the drape it's pulled toward sat where the body ends the frame, ahead of the cloth in
+            // the first step. So every point moves with the runner first (its walk across the maze, not its bob or turns),
+            // and the air rushing past is a force instead: drag on the runner's own speed, which is exactly what the world
+            // drag did, so it streams back as before, without the lurch.
+            Vector3 rootVel = Vector3.zero;
+            var root = _mover != null ? _mover.transform : _remote != null ? _remote.transform : null;
+            if (root != null)
+            {
+                Vector3 rp = root.position, move = _rootSeen ? rp - _lastRoot : Vector3.zero;
+                _lastRoot = rp; _rootSeen = true;
+                if (move.sqrMagnitude > 2.25f) move = Vector3.zero;   // (a jump: StartCloth deals with those)
+                if (move != Vector3.zero)
+                {
+                    for (int k = 0; k < _p.Length; k++) { _p[k] += move; _prev[k] += move; }
+                    for (int i = 0; i < _pinFrom.Length; i++) _pinFrom[i] += move;
+                    if (dt > 1e-5f) rootVel = move / dt;
+                }
+            }
             if (dt > 1e-5f)
             {
                 dt = Mathf.Min(dt, 0.05f);
@@ -368,7 +393,7 @@ namespace Lenticular
                 float scale = transform.lossyScale.y;
                 ReadColliders();
                 // With no one moving him (the Skins preview walks in place), the air blows past as if he were walking.
-                Vector3 wind = _mover == null && _remote == null && _body != null ? -_body.forward * (2.5f * _amp) : Vector3.zero;
+                Vector3 wind = root != null ? -rootVel : _body != null ? -_body.forward * (2.5f * _amp) : Vector3.zero;
                 Vector3 gravity = Physics.gravity;
                 float keep = Mathf.Exp(-drag * h);
                 int n = _cols + 1;

@@ -95,6 +95,7 @@ namespace Lenticular
 
         public static void ApplyDisplay()
         {
+            if (WebEdition.On) return;   // (the web: the page sets the size, and the browser the frame rate)
             var r = Resolution;
             var mode = DisplayModes[DisplayModeIndex];
             // Only when something differs: at start-up it's nearly always right already, and asking again
@@ -177,6 +178,8 @@ namespace Lenticular
 
         public static int MasterVolume { get => Mathf.Clamp(PlayerPrefs.GetInt(P + "Master", 100), 0, 100); set => PlayerPrefs.SetInt(P + "Master", value); }
         public static int MusicVolume { get => Mathf.Clamp(PlayerPrefs.GetInt(P + "Music", 100), 0, 100); set => PlayerPrefs.SetInt(P + "Music", value); }
+        /// <summary>Your runner's sounds (footsteps, wings, engines: RunnerSounds), 0-100.</summary>
+        public static int RunnerVolume { get => Mathf.Clamp(PlayerPrefs.GetInt(P + "RunnerSfx", 100), 0, 100); set => PlayerPrefs.SetInt(P + "RunnerSfx", value); }
         /// <summary>The music's extra "gallop" layer that joins in once the clock starts.</summary>
         public static bool DynamicMusic { get => PlayerPrefs.GetInt(P + "DynamicMusic", 1) == 1; set => PlayerPrefs.SetInt(P + "DynamicMusic", value ? 1 : 0); }
 
@@ -231,7 +234,7 @@ namespace Lenticular
         /// <summary>Everything back to its default (the display keeps its current size and mode).</summary>
         public static void ResetToDefaults()
         {
-            foreach (var k in new[] { "VSync", "FrameCap", "RenderScale", "AA", "Shadows", "Master", "Music", "DynamicMusic", "FpFov", "HeadBob", "ZoomSpeed", "HudScale", "ReduceFlashing", "ShowFps", "ErrorReports", "VoiceVolume", "StreamerMode" })
+            foreach (var k in new[] { "VSync", "FrameCap", "RenderScale", "AA", "Shadows", "Master", "Music", "RunnerSfx", "DynamicMusic", "FpFov", "HeadBob", "ZoomSpeed", "HudScale", "ReduceFlashing", "ShowFps", "ErrorReports", "VoiceVolume", "StreamerMode" })
                 PlayerPrefs.DeleteKey(P + k);
             VoiceChat.Reload(); // (the voice volume; the microphone choice and mutes are kept)
             if (TitleScreen.Muted) PlayerPrefs.SetInt("Lenticular.Muted", 0);

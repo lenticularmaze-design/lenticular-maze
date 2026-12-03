@@ -92,6 +92,18 @@ namespace Lenticular
 
         // The live run's momentum. The rules live in MomentumModel, so a replay (RunReplay) runs exactly the same ones.
         static readonly MomentumModel s_live = new MomentumModel();
+        static readonly MomentumModel s_beforeStep = new MomentumModel();
+
+        /// <summary>
+        /// The step just begun is taken back (a turn pressed while the runner was still on the tile it had crossed: it turns
+        /// there, as in the late window at a wall): the rules go back to their state before it. Returns the speed again.
+        /// </summary>
+        internal static float TakeBackStep()
+        {
+            if (!Momentum) return 1f;
+            s_live.CopyFrom(s_beforeStep);
+            return s_live.Speed;
+        }
 
         /// <summary>The boost above top speed right now (0 if none).</summary>
         public static float Boost => s_live.boost;
@@ -141,7 +153,7 @@ namespace Lenticular
         public const float ArcadeBoostCap = 0.2f;
 
         /// <summary>The run is recorded (for its replay check and ghost): solo runs only, not online races or the arcade.</summary>
-        public static bool Recording => Momentum && !MultiplayerSession.InMatch && !ArcadeMomentum;
+        public static bool Recording => Momentum && !MultiplayerSession.InMatch && !ArcadeMomentum && !WebEdition.On;   // (the web: runs aren't recorded: nothing to replay or check)
 
         /// <summary>
         /// Lose all momentum now (an arcade catch: infected, handed the bomb, robbed of the key): back to
@@ -188,6 +200,7 @@ namespace Lenticular
         {
             if (!Momentum) return 1f;
             s_live.boostCap = ArcadeMomentum ? ArcadeBoostCap : BoostCap;
+            s_beforeStep.CopyFrom(s_live);   // (so the step can be taken back: TakeBackStep)
             float v = s_live.Step(chained, turn, turnOffset, turnEarly, judged);
             Popup();
             return v;

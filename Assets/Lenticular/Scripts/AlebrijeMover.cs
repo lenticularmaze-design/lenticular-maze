@@ -147,7 +147,7 @@ namespace Lenticular
             };
             // (On show: planned now, as the maze loads, so it never runs through anything even for a moment. Out of sight: in the background.)
             if (SceneryHeights.Shown(transform)) _weave = work();
-            else _planning = System.Threading.Tasks.Task.Run(work);
+            else _planning = Background.Run(work);
         }
 
         bool _awoken;

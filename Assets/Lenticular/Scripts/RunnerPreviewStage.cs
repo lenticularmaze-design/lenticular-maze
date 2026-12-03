@@ -6,6 +6,12 @@ namespace Lenticular
     /// Live turntable previews of every runner look, for the Skins window. Each runner stands on
     /// its own little stage far below the world with a camera rendering it into a texture.
     /// The cameras only run while the Runner tab is showing.
+    ///
+    /// (2026-12-02: hidden, the runners themselves are switched off too. Only the cameras used to stop: all twenty runners
+    /// kept walking below the world for the rest of the session once the Skins page had been opened, their capes, jackets
+    /// and skirts simulating, the race car's smoke and twenty lights with them: about 5 ms a frame in the owner's build, up
+    /// to 20, enough to miss frames at 60 Hz. The owner saw the whole maze jerk while running straight, with the runners
+    /// they had just picked there.)
     /// </summary>
     public class RunnerPreviewStage : MonoBehaviour
     {
@@ -13,6 +19,8 @@ namespace Lenticular
 
         Camera[] _cams;
         Transform[] _turntables;
+        Light[] _lights;
+        bool _shown, _set;
 
         public static RunnerPreviewStage Create(int layer, Shader lit, Shader watercolor, Shader aura)
         {
@@ -29,6 +37,7 @@ namespace Lenticular
             Textures = new RenderTexture[n];
             _cams = new Camera[n];
             _turntables = new Transform[n];
+            _lights = new Light[n];
 
             for (int i = 0; i < n; i++)
             {
@@ -51,6 +60,7 @@ namespace Lenticular
                 key.range = 8f;
                 key.color = new Color(1f, 0.96f, 0.9f);
                 key.shadows = LightShadows.None;
+                _lights[i] = key;
 
                 Textures[i] = new RenderTexture(256, 256, 24) { name = $"RunnerPreview_{i}" };
                 var camGo = new GameObject($"PreviewCam_{i}");
@@ -75,8 +85,12 @@ namespace Lenticular
 
         public void SetVisible(bool on)
         {
-            if (_cams == null) return;
-            foreach (var c in _cams) c.enabled = on;
+            if (_cams == null || (_set && on == _shown)) return;   // (asked every GUI pass: act only on a change)
+            _set = true; _shown = on;
+            foreach (var c in _cams) if (c != null) c.enabled = on;
+            // The runners and their lights go off with the cameras: nothing of them runs while nobody can see them.
+            foreach (var t in _turntables) if (t != null) t.gameObject.SetActive(on);
+            foreach (var l in _lights) if (l != null) l.enabled = on;
         }
 
         void Update()

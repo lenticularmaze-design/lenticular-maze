@@ -1,0 +1,10 @@
+<!-- Engine classes only ever created indirectly (GameObject.CreatePrimitive adds a collider by itself), which the
+     web build would otherwise strip out ("Can't add component because class 'CapsuleCollider' doesn't exist"). -->
+<linker>
+  <assembly fullname="UnityEngine.PhysicsModule">
+    <type fullname="UnityEngine.CapsuleCollider" preserve="all"/>
+    <type fullname="UnityEngine.SphereCollider" preserve="all"/>
+    <type fullname="UnityEngine.BoxCollider" preserve="all"/>
+    <type fullname="UnityEngine.MeshCollider" preserve="all"/>
+  </assembly>
+</linker>

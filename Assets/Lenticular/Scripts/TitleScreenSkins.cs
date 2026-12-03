@@ -195,7 +195,7 @@ namespace Lenticular
             if (modal) GUI.enabled = false;
 
             TextFit.Label(new Rect(panel.x, panel.y + 12f, panel.width, 32f), Loc.T("APPEARANCE"), _label);
-            var tabs = Demo.On ? new[] { SkinTab.Maze, SkinTab.Runner, SkinTab.Palette } : new[] { SkinTab.Maze, SkinTab.Runner, SkinTab.Palette, SkinTab.Titles }; // (titles: the full game's)
+            var tabs = Demo.On || WebEdition.On ? new[] { SkinTab.Maze, SkinTab.Runner, SkinTab.Palette } : new[] { SkinTab.Maze, SkinTab.Runner, SkinTab.Palette, SkinTab.Titles }; // (titles: the full game's)
             var tabNames = new[] { Loc.T("MAZE"), Loc.T("RUNNER"), Loc.T("PALETTE"), Loc.T("TITLES") };
             float tw = 180f, tx0 = panel.center.x - (tabs.Length * tw + (tabs.Length - 1) * 10f) / 2f;
             for (int i = 0; i < tabs.Length; i++)

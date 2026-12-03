@@ -25,6 +25,9 @@ namespace Lenticular
         RemoteRunner _remote;
         float _hop;   // hops so far (fraction = where in the current hop)
         float _amp;   // 0 standing .. 1 bounding along
+        /// <summary>Hops so far (a whole number each time he lands) and how much he is bounding (0..1), for RunnerSounds.</summary>
+        public float Hops => _hop;
+        public float GaitAmount => _amp;
 
         void Start()
         {

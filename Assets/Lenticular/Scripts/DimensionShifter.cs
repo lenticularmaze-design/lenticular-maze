@@ -16,7 +16,7 @@ namespace Lenticular
 
         void Update()
         {
-            if (MazeHud.FullMapBlocksMovement) return; // no shifting with the full map up
+            // (The full map no longer stops shifting, or walking: with momentum, playing from the map is no faster. The owner, 2026-12-02.)
             for (int k = 0; k < KeyBindings.DimensionKeys; k++)
                 if (KeyBindings.WasPressed(KeyBindings.ShiftAction(k)) && Tutorial.ShiftAllowed(k)) _mover.ShiftTo(k);
 
