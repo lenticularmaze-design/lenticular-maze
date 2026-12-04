@@ -213,6 +213,7 @@ namespace Lenticular
                         bool chosen = i == world.MazeSkinIndex;
                         CardFrame(card, chosen);
                         var pic = new Rect(card.x + 12f, card.y + 12f, card.width - 24f, card.width - 24f);
+                        if (i < _mazePreviews.Length && _mazePreviews[i] == null) _mazePreviews[i] = SkinPreviews.Make(i, Palettes.Get(world.PaletteIndex));   // (the web edition: painted when first shown)
                         if (i < _mazePreviews.Length) GUI.DrawTexture(pic, _mazePreviews[i], ScaleMode.ScaleAndCrop);
                         CardName(new Rect(card.x, pic.yMax + 12f, card.width, 30f), Loc.T(MazeWorld.MazeSkinNames[i]), chosen);
                         if (!Demo.HasSkin(i)) { DrawLockedCard(card); if (!modal && CardClicked(card)) Demo.OpenStore(); }
@@ -227,7 +228,8 @@ namespace Lenticular
                         bool chosen = i == world.RunnerIndex;
                         CardFrame(card, chosen);
                         var pic = new Rect(card.x + 12f, card.y + 12f, card.width - 24f, card.width - 24f);
-                        if (i < _runnerStage.Textures.Length) GUI.DrawTexture(pic, _runnerStage.Textures[i], ScaleMode.ScaleAndCrop);
+                        _runnerStage.Want(i);   // (the web edition builds and draws only the runners on the page)
+                        if (i < _runnerStage.Textures.Length && _runnerStage.Textures[i] != null) GUI.DrawTexture(pic, _runnerStage.Textures[i], ScaleMode.ScaleAndCrop);
                         CardName(new Rect(card.x, pic.yMax + 12f, card.width, 30f), Loc.T(RunnerLibrary.Names[i]), chosen);
                         if (!Demo.HasRunner(i)) { DrawLockedCard(card); if (!modal && CardClicked(card)) Demo.OpenStore(); }
                         else if (!modal && CardClicked(card)) world.SetRunner(i);

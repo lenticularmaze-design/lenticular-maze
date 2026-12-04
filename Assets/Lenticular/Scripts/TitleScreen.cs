@@ -1290,7 +1290,7 @@ namespace Lenticular
                     if (t != null) Destroy(t);
             var pal = Palettes.Get(world.PaletteIndex);
             _mazePreviews = new Texture2D[MazeWorld.MazeSkinNames.Length];
-            for (int i = 0; i < _mazePreviews.Length; i++) _mazePreviews[i] = SkinPreviews.Make(i, pal);
+            if (!WebEdition.On) for (int i = 0; i < _mazePreviews.Length; i++) _mazePreviews[i] = SkinPreviews.Make(i, pal);   // (the web edition paints each the first time its card shows)
             _previewPalette = world.PaletteIndex;
         }
 
